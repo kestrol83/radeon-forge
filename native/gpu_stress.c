@@ -1,12 +1,13 @@
 /*
- * RadeonForge Native GPU Stress & VRAM Integrity Runner
+ * RadeonForge Native GPU Stress & VRAM Integrity Runner (v0.2.0)
  * Headless EGL + OpenGL ES 3.1 Compute Shader stress/benchmark tool for Linux (amdgpu/Mesa).
  *
- * Modes:
- *   --mode compute --seconds 5   : Heavy ALU FMA shader load (Core OC & Undervolt stability)
- *   --mode vram    --seconds 5   : Large SSBO bandwidth + checksum integrity test (VRAM OC & ECC drop detection)
- *
- * Outputs single-line JSON to stdout for RadeonForge Auto-OC consumption.
+ * Hardened against amdgpu driver resets / context loss:
+ *   - Requests EGL_LOSE_CONTEXT_ON_RESET_EXT when supported
+ *   - Checks glGetGraphicsResetStatus() on every dispatch
+ *   - Detects per-dispatch stalls (>1.5s single dispatch hang)
+ *   - Fails immediately if glMapBufferRange() returns NULL or GL error occurs
+ *   - Verifies finite non-zero compute output & bit-exact VRAM checksums
  */
 
 #define _POSIX_C_SOURCE 200809L
@@ -20,10 +21,30 @@
 #include <string.h>
 #include <time.h>
 
+#ifndef EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT
+#define EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT 0x3138
+#endif
+#ifndef EGL_LOSE_CONTEXT_ON_RESET_EXT
+#define EGL_LOSE_CONTEXT_ON_RESET_EXT 0x31BF
+#endif
+
+typedef GLenum (*PFNGLGETGRAPHICSRESETSTATUSPROC_LOCAL)(void);
+static PFNGLGETGRAPHICSRESETSTATUSPROC_LOCAL pfn_get_reset_status = NULL;
+
 static double now_sec(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+static GLenum check_gpu_reset(void) {
+    if (pfn_get_reset_status) {
+        GLenum st = pfn_get_reset_status();
+        if (st != GL_NO_ERROR) {
+            return st;
+        }
+    }
+    return GL_NO_ERROR;
 }
 
 static const char *COMPUTE_SHADER_SRC =
@@ -126,12 +147,22 @@ static EGLDisplay init_headless_egl(EGLContext *out_ctx) {
         chosen = cfg;
     }
 
-    const EGLint ctx_attribs[] = {
+    // Try robust context first so GPU reset immediately flags context loss
+    const EGLint robust_attribs[] = {
         EGL_CONTEXT_MAJOR_VERSION, 3,
         EGL_CONTEXT_MINOR_VERSION, 1,
+        EGL_CONTEXT_OPENGL_RESET_NOTIFICATION_STRATEGY_EXT, EGL_LOSE_CONTEXT_ON_RESET_EXT,
         EGL_NONE
     };
-    EGLContext ctx = eglCreateContext(dpy, chosen, EGL_NO_CONTEXT, ctx_attribs);
+    EGLContext ctx = eglCreateContext(dpy, chosen, EGL_NO_CONTEXT, robust_attribs);
+    if (ctx == EGL_NO_CONTEXT) {
+        const EGLint fallback_attribs[] = {
+            EGL_CONTEXT_MAJOR_VERSION, 3,
+            EGL_CONTEXT_MINOR_VERSION, 1,
+            EGL_NONE
+        };
+        ctx = eglCreateContext(dpy, chosen, EGL_NO_CONTEXT, fallback_attribs);
+    }
     if (ctx == EGL_NO_CONTEXT) {
         eglTerminate(dpy);
         return EGL_NO_DISPLAY;
@@ -141,6 +172,14 @@ static EGLDisplay init_headless_egl(EGLContext *out_ctx) {
         eglDestroyContext(dpy, ctx);
         eglTerminate(dpy);
         return EGL_NO_DISPLAY;
+    }
+
+    pfn_get_reset_status = (PFNGLGETGRAPHICSRESETSTATUSPROC_LOCAL)eglGetProcAddress("glGetGraphicsResetStatus");
+    if (!pfn_get_reset_status) {
+        pfn_get_reset_status = (PFNGLGETGRAPHICSRESETSTATUSPROC_LOCAL)eglGetProcAddress("glGetGraphicsResetStatusEXT");
+    }
+    if (!pfn_get_reset_status) {
+        pfn_get_reset_status = (PFNGLGETGRAPHICSRESETSTATUSPROC_LOCAL)eglGetProcAddress("glGetGraphicsResetStatusKHR");
     }
 
     *out_ctx = ctx;
@@ -177,49 +216,100 @@ static int run_compute_stress(double duration_sec, uint32_t workgroups, uint32_t
     glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
     glFinish();
 
+    GLenum rst = check_gpu_reset();
+    if (rst != GL_NO_ERROR) {
+        printf("{\"ok\":false,\"mode\":\"compute\",\"gpu_reset\":true,\"error\":\"gpu_reset_0x%x\"}\n", rst);
+        glDeleteBuffers(1, &buf);
+        glDeleteProgram(prog);
+        return 6;
+    }
+
     double t0 = now_sec();
     double t_end = t0 + duration_sec;
     uint64_t dispatches = 0;
+    double max_dispatch_s = 0.0;
 
     while (now_sec() < t_end) {
+        double d0 = now_sec();
         glUniform1f(loc_seed, (float)(dispatches % 100) * 0.01f + 0.05f);
         glDispatchCompute(workgroups, 1, 1);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
         glFinish();
+        double dt = now_sec() - d0;
+        if (dt > max_dispatch_s) max_dispatch_s = dt;
+
+        rst = check_gpu_reset();
+        if (rst != GL_NO_ERROR) {
+            printf("{\"ok\":false,\"mode\":\"compute\",\"gpu_reset\":true,\"error\":\"gpu_reset_0x%x\"}\n", rst);
+            glDeleteBuffers(1, &buf);
+            glDeleteProgram(prog);
+            return 6;
+        }
         GLenum err = glGetError();
         if (err != GL_NO_ERROR) {
-            printf("{\"ok\":false,\"mode\":\"compute\",\"error\":\"gl_error_0x%x\"}\n", err);
+            printf("{\"ok\":false,\"mode\":\"compute\",\"gpu_reset\":true,\"error\":\"gl_error_0x%x\"}\n", err);
             glDeleteBuffers(1, &buf);
             glDeleteProgram(prog);
             return 4;
+        }
+        // Single dispatch taking > 1.5s indicates an amdgpu ring hang / GPU reset recovery
+        if (dt > 1.5) {
+            printf("{\"ok\":false,\"mode\":\"compute\",\"gpu_reset\":true,\"error\":\"dispatch_stall_%.2fs\"}\n", dt);
+            glDeleteBuffers(1, &buf);
+            glDeleteProgram(prog);
+            return 7;
         }
         dispatches++;
     }
 
     double elapsed = now_sec() - t0;
 
-    // Sample readback to verify no NaN/Inf corruption
-    int valid = 1;
+    // Strictly verify mapped buffer readback (NULL map = GPU reset/context loss!)
+    int valid = 0;
+    int nonzero = 0;
     float *mapped = (float *)glMapBufferRange(GL_SHADER_STORAGE_BUFFER, 0, 4096 * sizeof(float), GL_MAP_READ_BIT);
-    if (mapped) {
+    if (mapped != NULL) {
+        valid = 1;
         for (int i = 0; i < 4096; ++i) {
             if (!isfinite(mapped[i])) {
                 valid = 0;
                 break;
             }
+            if (fabsf(mapped[i]) > 1e-6f) {
+                nonzero = 1;
+            }
         }
-        glUnmapBuffer(GL_SHADER_STORAGE_BUFFER);
+        if (!glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)) {
+            valid = 0;
+        }
     }
 
-    // Approx FLOPs: 4 lanes * 3 FMAs (2 FLOPs each) * 4 = 24 FLOPs per iter per thread
+    rst = check_gpu_reset();
+    GLenum end_err = glGetError();
+    if (rst != GL_NO_ERROR || end_err != GL_NO_ERROR || !nonzero || dispatches < 3) {
+        valid = 0;
+    }
+
     double total_flops = (double)dispatches * (double)elems * (double)iters * 24.0;
     double gflops = elapsed > 0.0 ? (total_flops / elapsed) / 1e9 : 0.0;
 
     const char *renderer = (const char *)glGetString(GL_RENDERER);
-    printf("{\"ok\":%s,\"mode\":\"compute\",\"valid\":%s,\"elapsed_s\":%.3f,\"dispatches\":%llu,\"score\":%.2f,\"unit\":\"GFLOPS\",\"renderer\":\"%s\"}\n",
+    const char *err_str = "";
+    if (!valid) {
+        if (rst != GL_NO_ERROR) err_str = "gpu_reset_on_readback";
+        else if (mapped == NULL) err_str = "buffer_map_failed";
+        else if (end_err != GL_NO_ERROR) err_str = "gl_error_on_readback";
+        else if (dispatches < 3) err_str = "too_few_dispatches";
+        else err_str = "invalid_compute_output";
+    }
+
+    printf("{\"ok\":%s,\"mode\":\"compute\",\"valid\":%s,\"gpu_reset\":%s,\"error\":\"%s\",\"elapsed_s\":%.3f,\"max_dispatch_s\":%.3f,\"dispatches\":%llu,\"score\":%.2f,\"unit\":\"GFLOPS\",\"renderer\":\"%s\"}\n",
            valid ? "true" : "false",
            valid ? "true" : "false",
+           (rst != GL_NO_ERROR || mapped == NULL) ? "true" : "false",
+           err_str,
            elapsed,
+           max_dispatch_s,
            (unsigned long long)dispatches,
            gflops,
            renderer ? renderer : "unknown");
@@ -261,10 +351,8 @@ static int run_vram_stress(double duration_sec, uint32_t mb_per_buf) {
     glUniform1ui(loc_count, count);
 
     uint32_t groups = (count + 255u) / 256u;
-
     int parity = 0;
 
-    // Keep track of a sample of indices to verify bit-exact VRAM integrity
     const int SAMPLES = 256;
     uint32_t sample_idx[256];
     uint32_t sample_val[256];
@@ -280,6 +368,7 @@ static int run_vram_stress(double duration_sec, uint32_t mb_per_buf) {
     uint64_t passes = 0;
 
     while (now_sec() < t_end) {
+        double d0 = now_sec();
         uint32_t salt = (uint32_t)(passes * 7919u + 17u);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, bufs[parity]);
         glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 1, bufs[1 - parity]);
@@ -287,13 +376,27 @@ static int run_vram_stress(double duration_sec, uint32_t mb_per_buf) {
         glDispatchCompute(groups, 1, 1);
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT);
         glFinish();
+        double dt = now_sec() - d0;
 
+        GLenum rst = check_gpu_reset();
+        if (rst != GL_NO_ERROR) {
+            printf("{\"ok\":false,\"mode\":\"vram\",\"gpu_reset\":true,\"error\":\"gpu_reset_0x%x\"}\n", rst);
+            glDeleteBuffers(2, bufs);
+            glDeleteProgram(prog);
+            return 6;
+        }
         GLenum err = glGetError();
         if (err != GL_NO_ERROR) {
-            printf("{\"ok\":false,\"mode\":\"vram\",\"error\":\"gl_error_0x%x\"}\n", err);
+            printf("{\"ok\":false,\"mode\":\"vram\",\"gpu_reset\":true,\"error\":\"gl_error_0x%x\"}\n", err);
             glDeleteBuffers(2, bufs);
             glDeleteProgram(prog);
             return 4;
+        }
+        if (dt > 1.5) {
+            printf("{\"ok\":false,\"mode\":\"vram\",\"gpu_reset\":true,\"error\":\"vram_dispatch_stall_%.2fs\"}\n", dt);
+            glDeleteBuffers(2, bufs);
+            glDeleteProgram(prog);
+            return 7;
         }
 
         for (int s = 0; s < SAMPLES; ++s) {
@@ -305,7 +408,6 @@ static int run_vram_stress(double duration_sec, uint32_t mb_per_buf) {
 
     double elapsed = now_sec() - t0;
 
-    // Verify sampled words across entire VRAM buffer using GLES 3.1 glMapBufferRange
     int mismatches = 0;
     glBindBuffer(GL_SHADER_STORAGE_BUFFER, bufs[parity]);
     const uint32_t *mapped = (const uint32_t *)glMapBufferRange(
@@ -316,20 +418,23 @@ static int run_vram_stress(double duration_sec, uint32_t mb_per_buf) {
                 mismatches++;
             }
         }
-        glUnmapBuffer(GL_SHADER_STORAGE_BUFFER);
+        if (!glUnmapBuffer(GL_SHADER_STORAGE_BUFFER)) {
+            mismatches = -1;
+        }
     } else {
         mismatches = -1;
     }
 
-    // Each pass reads `bytes` and writes `bytes` => 2 * bytes moved in VRAM
+    GLenum rst = check_gpu_reset();
     double total_gb = (double)passes * (2.0 * (double)bytes) / 1e9;
     double gbps = elapsed > 0.0 ? total_gb / elapsed : 0.0;
-    int valid = (mismatches == 0);
+    int valid = (mismatches == 0 && rst == GL_NO_ERROR && passes >= 2);
     const char *renderer = (const char *)glGetString(GL_RENDERER);
 
-    printf("{\"ok\":%s,\"mode\":\"vram\",\"valid\":%s,\"mismatches\":%d,\"elapsed_s\":%.3f,\"passes\":%llu,\"score\":%.2f,\"unit\":\"GB/s\",\"renderer\":\"%s\"}\n",
+    printf("{\"ok\":%s,\"mode\":\"vram\",\"valid\":%s,\"gpu_reset\":%s,\"mismatches\":%d,\"elapsed_s\":%.3f,\"passes\":%llu,\"score\":%.2f,\"unit\":\"GB/s\",\"renderer\":\"%s\"}\n",
            valid ? "true" : "false",
            valid ? "true" : "false",
+           (rst != GL_NO_ERROR || mapped == NULL) ? "true" : "false",
            mismatches,
            elapsed,
            (unsigned long long)passes,
@@ -365,7 +470,7 @@ int main(int argc, char **argv) {
     EGLContext ctx = EGL_NO_CONTEXT;
     EGLDisplay dpy = init_headless_egl(&ctx);
     if (dpy == EGL_NO_DISPLAY) {
-        printf("{\"ok\":false,\"mode\":\"%s\",\"error\":\"egl_init_failed\"}\n", mode);
+        printf("{\"ok\":false,\"mode\":\"%s\",\"gpu_reset\":true,\"error\":\"egl_init_failed\"}\n", mode);
         return 1;
     }
 

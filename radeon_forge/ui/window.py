@@ -15,7 +15,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from .. import __app_name__, __version__
 from ..auto_tuner import AutoTuneConfig, AutoTuneReport, AutoTunerEngine
 from ..driver_info import DriverInfo, collect_driver_info
-from ..privileged_client import PrivilegedController, TuningSettings
+from ..privileged_client import FanControlSettings, PrivilegedController, TuningSettings
 from ..profiles import (
     delete_profile,
     generate_systemd_service,
@@ -26,16 +26,18 @@ from ..sensors_backend import SystemThermalSnapshot, TempReading, read_system_th
 from ..stress_runner import GpuStressRunner
 from ..sysfs_backend import (
     AmdGpuDevice,
+    FanControlState,
     GpuTelemetry,
     OverDriveState,
     PowerProfileInfo,
     check_conflicting_daemons,
     discover_amd_gpus,
+    parse_fan_control_state,
     parse_overdrive_state,
     read_gpu_telemetry,
     read_power_profiles,
 )
-from .charts import LiveThermalChart
+from .charts import FanCurveCanvas, LiveThermalChart
 
 
 def _load_css() -> None:
@@ -74,6 +76,9 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.power_profiles: PowerProfileInfo = (
             read_power_profiles(self.gpu) if self.gpu else PowerProfileInfo()
         )
+        self.fan_state: FanControlState = (
+            parse_fan_control_state(self.gpu) if self.gpu else FanControlState()
+        )
         self.controller = PrivilegedController()
         self.stress_runner = GpuStressRunner()
         self.active_tuner: Optional[AutoTunerEngine] = None
@@ -82,9 +87,11 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         self.nav_buttons: Dict[str, Gtk.Button] = {}
         self._syncing_sliders = False
+        self._syncing_fan = False
 
         self._build_ui()
         self._sync_tuning_controls_from_hardware()
+        self._sync_fan_controls_from_hardware()
         self._refresh_driver_info_async()
         self._poll_telemetry()
 
@@ -150,6 +157,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         nav_items = [
             ("dashboard", "Dashboard & Temps"),
             ("tuning", "Manual Tuning"),
+            ("fan", "Fan Curve"),
             ("auto", "Auto Overclock"),
             ("drivers", "Linux Drivers & Info"),
         ]
@@ -194,6 +202,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         self.stack.add_named(self._build_dashboard_page(), "dashboard")
         self.stack.add_named(self._build_tuning_page(), "tuning")
+        self.stack.add_named(self._build_fan_page(), "fan")
         self.stack.add_named(self._build_auto_page(), "auto")
         self.stack.add_named(self._build_drivers_page(), "drivers")
 
@@ -567,6 +576,157 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self._refresh_profile_dropdown()
         return scroll
 
+    # ------------------------------------------------------- Page 2.5: Fan Curve
+    def _build_fan_page(self) -> Gtk.Widget:
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_margin_top(18)
+        box.set_margin_bottom(18)
+        box.set_margin_start(20)
+        box.set_margin_end(20)
+        scroll.set_child(box)
+
+        # Header Card
+        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hero.add_css_class("rf-card-hero")
+        hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        hleft.set_hexpand(True)
+        htitle = Gtk.Label(label="CUSTOM GPU FAN CURVE & ACOUSTICS", xalign=0)
+        htitle.add_css_class("section-title")
+        self.fan_mode_status_lbl = Gtk.Label(
+            label="Drag any of the 5 crimson points below or pick a preset, then click Apply Fan Curve.",
+            xalign=0,
+            wrap=True,
+        )
+        self.fan_mode_status_lbl.add_css_class("muted-label")
+        hleft.append(htitle)
+        hleft.append(self.fan_mode_status_lbl)
+
+        self.fan_live_lbl = Gtk.Label(label="0 RPM · 0% PWM · Junc --°C", xalign=1)
+        self.fan_live_lbl.add_css_class("mono-val")
+        hero.append(hleft)
+        hero.append(self.fan_live_lbl)
+        box.append(hero)
+
+        # Interactive Cairo Curve Card
+        curve_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        curve_card.add_css_class("rf-card")
+
+        top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        clbl = Gtk.Label(label="HOTSPOT TEMPERATURE vs. FAN SPEED CURVE", xalign=0)
+        clbl.add_css_class("section-title")
+        clbl.set_hexpand(True)
+
+        for pname, pts in (
+            ("Quiet", [(35, 20), (55, 30), (70, 45), (82, 65), (95, 85)]),
+            ("Balanced", [(35, 25), (55, 40), (70, 58), (82, 78), (92, 100)]),
+            ("Aggressive", [(30, 35), (50, 55), (65, 75), (78, 92), (88, 100)]),
+        ):
+            pb = Gtk.Button(label=pname)
+            pb.add_css_class("btn-amd-secondary")
+            pb.connect("clicked", self._on_fan_preset_clicked, pts)
+            top_bar.append(pb)
+        top_bar.prepend(clbl)
+        curve_card.append(top_bar)
+
+        self.fan_canvas = FanCurveCanvas(on_points_changed=self._on_fan_canvas_dragged)
+        curve_card.append(self.fan_canvas)
+
+        # 5-Point Numeric Spinners Row
+        pts_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
+        pts_grid.set_column_homogeneous(True)
+        self.fan_temp_spins: List[Gtk.SpinButton] = []
+        self.fan_speed_spins: List[Gtk.SpinButton] = []
+        for i in range(5):
+            col = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+            col.add_css_class("rf-subcard")
+            pl = Gtk.Label(label=f"POINT {i + 1}", xalign=0)
+            pl.add_css_class("kpi-label")
+
+            t_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            t_lbl = Gtk.Label(label="°C:", xalign=0)
+            t_lbl.add_css_class("muted-label")
+            t_spin = Gtk.SpinButton.new_with_range(25, 100, 1)
+            t_spin.set_hexpand(True)
+            t_spin.connect("value-changed", self._on_fan_spin_changed, i)
+            t_row.append(t_lbl)
+            t_row.append(t_spin)
+
+            s_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
+            s_lbl = Gtk.Label(label="%:", xalign=0)
+            s_lbl.add_css_class("muted-label")
+            s_spin = Gtk.SpinButton.new_with_range(15, 100, 1)
+            s_spin.set_hexpand(True)
+            s_spin.connect("value-changed", self._on_fan_spin_changed, i)
+            s_row.append(s_lbl)
+            s_row.append(s_spin)
+
+            col.append(pl)
+            col.append(t_row)
+            col.append(s_row)
+            pts_grid.attach(col, i, 0, 1, 1)
+            self.fan_temp_spins.append(t_spin)
+            self.fan_speed_spins.append(s_spin)
+        curve_card.append(pts_grid)
+        box.append(curve_card)
+
+        # Hardware Fan Settings Card (Zero RPM, Stop Temp, Min PWM, Acoustic Limit)
+        hw_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        hw_card.add_css_class("rf-card")
+        hw_sec = Gtk.Label(label="HARDWARE FAN FEATURES (RDNA 3 / RDNA 4)", xalign=0)
+        hw_sec.add_css_class("section-title")
+        hw_card.append(hw_sec)
+
+        z_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        zl = Gtk.Label(label="Zero RPM Mode (Stop fans when cool/idle)", xalign=0)
+        zl.add_css_class("card-title")
+        zl.set_hexpand(True)
+        self.sw_zero_rpm = Gtk.Switch()
+        z_row.append(zl)
+        z_row.append(self.sw_zero_rpm)
+        hw_card.append(z_row)
+
+        opt_grid = Gtk.Grid(column_spacing=18, row_spacing=10)
+        self.spin_zero_rpm_temp = Gtk.SpinButton.new_with_range(30, 80, 1)
+        self.spin_min_pwm = Gtk.SpinButton.new_with_range(15, 100, 1)
+        self.spin_acoustic_limit = Gtk.SpinButton.new_with_range(500, 5000, 50)
+
+        opt_grid.attach(Gtk.Label(label="Zero RPM Stop Temp (°C):", xalign=0), 0, 0, 1, 1)
+        opt_grid.attach(self.spin_zero_rpm_temp, 1, 0, 1, 1)
+        opt_grid.attach(Gtk.Label(label="Minimum Fan PWM (%):", xalign=0), 2, 0, 1, 1)
+        opt_grid.attach(self.spin_min_pwm, 3, 0, 1, 1)
+        opt_grid.attach(Gtk.Label(label="Acoustic Max Limit (RPM):", xalign=0), 4, 0, 1, 1)
+        opt_grid.attach(self.spin_acoustic_limit, 5, 0, 1, 1)
+        hw_card.append(opt_grid)
+        box.append(hw_card)
+
+        # Action Bar
+        f_act = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        self.fan_dry_run_switch = Gtk.Switch()
+        fdry_lbl = Gtk.Label(label="Dry-Run (Simulate)")
+        fdry_lbl.add_css_class("muted-label")
+        fsp = Gtk.Box()
+        fsp.set_hexpand(True)
+
+        btn_fan_read = Gtk.Button(label="Read Current HW")
+        btn_fan_read.add_css_class("btn-amd-secondary")
+        btn_fan_read.connect("clicked", lambda *_: self._sync_fan_controls_from_hardware())
+
+        btn_fan_reset = Gtk.Button(label="Reset to VBIOS Auto")
+        btn_fan_reset.add_css_class("btn-amd-danger")
+        btn_fan_reset.connect("clicked", self._on_reset_fan)
+
+        btn_fan_apply = Gtk.Button(label="Apply Fan Curve")
+        btn_fan_apply.add_css_class("btn-amd-primary")
+        btn_fan_apply.connect("clicked", self._on_apply_fan)
+
+        for w in (self.fan_dry_run_switch, fdry_lbl, fsp, btn_fan_read, btn_fan_reset, btn_fan_apply):
+            f_act.append(w)
+        box.append(f_act)
+
+        return scroll
+
     # ------------------------------------------------------- Page 3: Auto Overclock
     def _build_auto_page(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
@@ -613,6 +773,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         first_m = None
         for key, label in (
             ("full", "Full Auto Tune"),
+            ("efficiency_uv", "Efficiency UV (Low Power)"),
             ("undervolt", "Auto Undervolt"),
             ("core_oc", "Auto Core OC"),
             ("vram_oc", "Auto VRAM OC"),
@@ -624,11 +785,20 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
                 tb.set_active(True)
             else:
                 tb.set_group(first_m)
+            tb.connect("toggled", self._on_auto_mode_toggled)
             m_seg.append(tb)
             self.auto_mode_btns[key] = tb
         m_row.append(ml)
         m_row.append(m_seg)
         cfg_card.append(m_row)
+
+        self.auto_mode_desc_lbl = Gtk.Label(
+            label="Full Auto Tune: Raises power headroom, finds stable undervolt, boosts Core Offset & VRAM with ECC/crash checks.",
+            xalign=0,
+            wrap=True,
+        )
+        self.auto_mode_desc_lbl.add_css_class("muted-label")
+        cfg_card.append(self.auto_mode_desc_lbl)
 
         # Preset aggressiveness segmented buttons
         p_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
@@ -666,6 +836,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.spin_max_junc.set_value(95)
         self.spin_max_mem = Gtk.SpinButton.new_with_range(70, 105, 1)
         self.spin_max_mem.set_value(96)
+        self.spin_perf_tol = Gtk.SpinButton.new_with_range(0.5, 10.0, 0.5)
+        self.spin_perf_tol.set_digits(1)
+        self.spin_perf_tol.set_value(1.5)
+        self.spin_perf_tol.set_tooltip_text(
+            "For Efficiency UV: how close to stock performance to stay while cutting Power Limit (e.g. 1.5% = keep >= 98.5% stock perf)."
+        )
 
         g_grid.attach(Gtk.Label(label="Stress Pass Duration (sec):", xalign=0), 0, 0, 1, 1)
         g_grid.attach(self.spin_step_sec, 1, 0, 1, 1)
@@ -673,6 +849,8 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         g_grid.attach(self.spin_max_junc, 3, 0, 1, 1)
         g_grid.attach(Gtk.Label(label="Max VRAM Abort (°C):", xalign=0), 4, 0, 1, 1)
         g_grid.attach(self.spin_max_mem, 5, 0, 1, 1)
+        g_grid.attach(Gtk.Label(label="Efficiency UV Stock Tolerance (%):", xalign=0), 0, 1, 2, 1)
+        g_grid.attach(self.spin_perf_tol, 2, 1, 1, 1)
 
         self.sw_backoff = Gtk.Switch(active=True)
         self.sw_power_bump = Gtk.Switch(active=True)
@@ -948,6 +1126,14 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             cpu_t,
             mb_t,
         )
+
+        # Update Fan Curve live crosshair dot & readout
+        if hasattr(self, "fan_canvas"):
+            self.fan_canvas.set_live_state(telem.temp_junction_c, telem.fan_pwm_pct)
+            frpm = f"{telem.fan_rpm} RPM" if telem.fan_rpm is not None else "-- RPM"
+            fpwm = f"{telem.fan_pwm_pct}% PWM" if telem.fan_pwm_pct is not None else "--%"
+            fj = f"{telem.temp_junction_c:.0f}°C" if telem.temp_junction_c is not None else "--°C"
+            self.fan_live_lbl.set_text(f"{frpm} · {fpwm} · Junc {fj}")
         return True
 
     # ----------------------------------------------------- Tuning Controls Sync
@@ -1267,6 +1453,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             step_seconds=float(self.spin_step_sec.get_value()),
             max_junction_c=float(self.spin_max_junc.get_value()),
             max_mem_c=float(self.spin_max_mem.get_value()),
+            perf_tolerance_pct=float(self.spin_perf_tol.get_value()),
             apply_safety_backoff=self.sw_backoff.get_active(),
             raise_power_limit=self.sw_power_bump.get_active(),
             dry_run=self.sw_auto_dry.get_active(),
@@ -1318,3 +1505,157 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
                 self._last_tune_report.best_settings,
                 default_name="Auto-Tuned-Verified",
             )
+
+    def _on_auto_mode_toggled(self, *_args) -> None:
+        mode = next((k for k, b in self.auto_mode_btns.items() if b.get_active()), "full")
+        descs = {
+            "full": "Full Auto Tune: Raises power headroom, finds stable undervolt, boosts Core Offset & VRAM with ECC and kernel crash checks.",
+            "efficiency_uv": "Efficiency UV (Stock Perf, Lower Power): Benchmarks true stock speed, finds your lowest stable undervolt, then steps Power Limit down while keeping stock performance (within tolerance) for lower power draw & temps.",
+            "undervolt": "Auto Undervolt: Steps VDDGFX_OFFSET downward with real-time amdgpu driver reset detection and automatic safety backoff.",
+            "core_oc": "Auto Core OC: Raises power headroom (optional) and steps SCLK_OFFSET upward until stability or thermal limit.",
+            "vram_oc": "Auto VRAM OC: Steps OD_MCLK upward while verifying bit-exact VRAM checksums and stopping if GDDR6 ECC slowdown occurs.",
+        }
+        self.auto_mode_desc_lbl.set_text(descs.get(mode, ""))
+
+    # ----------------------------------------------------------- Fan Curve Sync & Actions
+    def _sync_fan_controls_from_hardware(self) -> None:
+        if not self.gpu:
+            return
+        self._syncing_fan = True
+        self.fan_state = parse_fan_control_state(self.gpu)
+
+        if not self.fan_state.available:
+            self.fan_mode_status_lbl.set_text(
+                "Hardware fan curve (gpu_od/fan_ctrl) is not exposed by this GPU/kernel."
+            )
+            self._syncing_fan = False
+            return
+
+        tr = self.fan_state.temp_range
+        sr = self.fan_state.speed_range
+        self.fan_canvas.set_ranges(tr.min_val, tr.max_val, sr.min_val, sr.max_val)
+
+        if self.fan_state.using_vbios_default or len(self.fan_state.points) < 5:
+            self.fan_mode_status_lbl.set_text(
+                "Currently using Stock VBIOS Automatic Fan Curve. Drag points or choose a preset and click Apply Fan Curve."
+            )
+            pts = [(35, 25), (55, 40), (70, 58), (82, 78), (92, 100)]
+        else:
+            self.fan_mode_status_lbl.set_text(
+                "Active Custom Hardware Fan Curve loaded from GPU SMU (gpu_od/fan_ctrl/fan_curve)."
+            )
+            pts = [(p.temp_c, p.speed_pct) for p in self.fan_state.points[:5]]
+
+        for i, (t, s) in enumerate(pts):
+            self.fan_temp_spins[i].set_range(tr.min_val, tr.max_val)
+            self.fan_speed_spins[i].set_range(sr.min_val, sr.max_val)
+            self.fan_temp_spins[i].set_value(t)
+            self.fan_speed_spins[i].set_value(s)
+        self.fan_canvas.set_points(pts)
+
+        if self.fan_state.zero_rpm_enable is not None:
+            self.sw_zero_rpm.set_active(self.fan_state.zero_rpm_enable)
+        self.spin_zero_rpm_temp.set_range(
+            self.fan_state.zero_rpm_stop_range.min_val,
+            self.fan_state.zero_rpm_stop_range.max_val,
+        )
+        if self.fan_state.zero_rpm_stop_temp is not None:
+            self.spin_zero_rpm_temp.set_value(self.fan_state.zero_rpm_stop_temp)
+
+        self.spin_min_pwm.set_range(
+            self.fan_state.minimum_pwm_range.min_val,
+            self.fan_state.minimum_pwm_range.max_val,
+        )
+        if self.fan_state.minimum_pwm is not None:
+            self.spin_min_pwm.set_value(self.fan_state.minimum_pwm)
+
+        self.spin_acoustic_limit.set_range(
+            self.fan_state.acoustic_limit_range.min_val,
+            self.fan_state.acoustic_limit_range.max_val,
+        )
+        if self.fan_state.acoustic_limit_rpm is not None:
+            self.spin_acoustic_limit.set_value(self.fan_state.acoustic_limit_rpm)
+
+        self._syncing_fan = False
+
+    def _on_fan_preset_clicked(self, _btn: Gtk.Button, pts: List[tuple]) -> None:
+        self._syncing_fan = True
+        for i, (t, s) in enumerate(pts[:5]):
+            self.fan_temp_spins[i].set_value(t)
+            self.fan_speed_spins[i].set_value(s)
+        self.fan_canvas.set_points(list(pts[:5]))
+        self._syncing_fan = False
+
+    def _on_fan_canvas_dragged(self, pts: List[tuple]) -> None:
+        self._syncing_fan = True
+        for i, (t, s) in enumerate(pts[:5]):
+            self.fan_temp_spins[i].set_value(t)
+            self.fan_speed_spins[i].set_value(s)
+        self._syncing_fan = False
+
+    def _on_fan_spin_changed(self, _spin: Gtk.SpinButton, _idx: int) -> None:
+        if self._syncing_fan:
+            return
+        pts = [
+            (int(self.fan_temp_spins[i].get_value()), int(self.fan_speed_spins[i].get_value()))
+            for i in range(5)
+        ]
+        # Enforce non-decreasing monotonic points smoothly
+        cleaned = []
+        prev_t, prev_s = self.fan_state.temp_range.min_val, self.fan_state.speed_range.min_val
+        for t, s in pts:
+            t = max(prev_t, t)
+            s = max(prev_s, s)
+            cleaned.append((t, s))
+            prev_t, prev_s = t, s
+        self.fan_canvas.set_points(cleaned)
+
+    def _on_apply_fan(self, *_args) -> None:
+        if not self.gpu:
+            return
+        pts = [
+            {"temp_c": int(t), "speed_pct": int(s)}
+            for (t, s) in self.fan_canvas.points[:5]
+        ]
+        fan_cfg = FanControlSettings(
+            card=self.gpu.card_name,
+            points=pts,
+            zero_rpm_enable=self.sw_zero_rpm.get_active(),
+            zero_rpm_stop_temp=int(self.spin_zero_rpm_temp.get_value()),
+            minimum_pwm=int(self.spin_min_pwm.get_value()),
+            acoustic_limit_rpm=int(self.spin_acoustic_limit.get_value()),
+        )
+        dry = self.fan_dry_run_switch.get_active()
+
+        def worker() -> None:
+            res = self.controller.apply_fan(fan_cfg, dry_run=dry)
+            def done() -> bool:
+                if res.ok:
+                    self._show_toast("Fan curve applied: " + ", ".join(res.applied))
+                    if not dry:
+                        self._sync_fan_controls_from_hardware()
+                else:
+                    self._show_toast(f"Fan curve apply failed: {res.error}", timeout=5)
+                return False
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_reset_fan(self, *_args) -> None:
+        if not self.gpu:
+            return
+        dry = self.fan_dry_run_switch.get_active()
+
+        def worker() -> None:
+            res = self.controller.reset_fan(self.gpu.card_name, dry_run=dry)
+            def done() -> bool:
+                if res.ok:
+                    self._show_toast("Fan control reset to VBIOS Auto defaults.")
+                    if not dry:
+                        self._sync_fan_controls_from_hardware()
+                else:
+                    self._show_toast(f"Fan reset failed: {res.error}", timeout=5)
+                return False
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()

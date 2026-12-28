@@ -4,7 +4,7 @@
  "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <vendor>RadeonForge</vendor>
-  <vendor_url>https://github.com/skeamznz/radeon-forge</vendor_url>
+  <vendor_url>https://github.com/kestrol83/radeon-forge</vendor_url>
   <action id="org.cachyos.radeonforge.apply">
     <description>Apply AMD GPU OverDrive tuning settings</description>
     <message>Authentication is required by RadeonForge to apply AMD GPU clocks, voltage, and power limit.</message>

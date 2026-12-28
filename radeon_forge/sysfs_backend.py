@@ -61,6 +61,40 @@ class PowerProfileInfo:
 
 
 @dataclass
+class FanCurvePoint:
+    index: int
+    temp_c: int
+    speed_pct: int
+
+
+@dataclass
+class FanControlState:
+    """Parsed contents of /sys/class/drm/card*/device/gpu_od/fan_ctrl/*."""
+
+    available: bool = False
+    using_vbios_default: bool = True
+    points: List[FanCurvePoint] = field(default_factory=list)
+    temp_range: RangeInt = field(default_factory=lambda: RangeInt(25, 100))
+    speed_range: RangeInt = field(default_factory=lambda: RangeInt(15, 100))
+
+    zero_rpm_enable: Optional[bool] = None
+    zero_rpm_stop_temp: Optional[int] = None
+    zero_rpm_stop_range: RangeInt = field(default_factory=lambda: RangeInt(30, 80))
+
+    minimum_pwm: Optional[int] = None
+    minimum_pwm_range: RangeInt = field(default_factory=lambda: RangeInt(15, 100))
+
+    target_temp: Optional[int] = None
+    target_temp_range: RangeInt = field(default_factory=lambda: RangeInt(25, 105))
+
+    acoustic_limit_rpm: Optional[int] = None
+    acoustic_limit_range: RangeInt = field(default_factory=lambda: RangeInt(500, 5000))
+
+    acoustic_target_rpm: Optional[int] = None
+    acoustic_target_range: RangeInt = field(default_factory=lambda: RangeInt(500, 5000))
+
+
+@dataclass
 class GpuTelemetry:
     # Temperatures (°C)
     temp_edge_c: Optional[float] = None
@@ -379,6 +413,108 @@ def read_power_profiles(gpu: AmdGpuDevice) -> PowerProfileInfo:
                 info.active_index = idx
                 info.active_name = name
     return info
+
+
+def _parse_single_od_value_and_range(path: Path) -> Tuple[Optional[int], Optional[RangeInt]]:
+    raw = _read_text(path)
+    if not raw:
+        return None, None
+    val: Optional[int] = None
+    rng: Optional[RangeInt] = None
+    in_range = False
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.upper() == "OD_RANGE:":
+            in_range = True
+            continue
+        if s.endswith(":"):
+            in_range = False
+            continue
+        if in_range:
+            m = re.search(r":\s*(\d+)\s+(\d+)", s)
+            if m:
+                rng = RangeInt(int(m.group(1)), int(m.group(2)))
+        elif val is None:
+            m = re.match(r"^(-?\d+)", s)
+            if m:
+                val = int(m.group(1))
+    return val, rng
+
+
+def parse_fan_control_state(gpu: AmdGpuDevice) -> FanControlState:
+    """Parse RDNA3/4 hardware fan control settings under gpu_od/fan_ctrl/."""
+    fc = FanControlState()
+    fan_dir = gpu.device_path / "gpu_od" / "fan_ctrl"
+    curve_path = fan_dir / "fan_curve"
+    raw_curve = _read_text(curve_path)
+    if not raw_curve:
+        return fc
+
+    fc.available = True
+    in_range = False
+    for line in raw_curve.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        if s.upper() == "OD_RANGE:":
+            in_range = True
+            continue
+        if s.endswith(":"):
+            in_range = False
+            continue
+        if not in_range:
+            m = re.match(r"(\d+):\s*(\d+)C\s+(\d+)%", s, re.IGNORECASE)
+            if m:
+                fc.points.append(
+                    FanCurvePoint(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                )
+        else:
+            mt = re.search(r"temp\):\s*(\d+)C\s+(\d+)C", s, re.IGNORECASE)
+            if mt:
+                fc.temp_range = RangeInt(int(mt.group(1)), int(mt.group(2)))
+            ms = re.search(r"speed\):\s*(\d+)%\s+(\d+)%", s, re.IGNORECASE)
+            if ms:
+                fc.speed_range = RangeInt(int(ms.group(1)), int(ms.group(2)))
+
+    fc.using_vbios_default = all(p.temp_c == 0 and p.speed_pct == 0 for p in fc.points)
+
+    z_val, _ = _parse_single_od_value_and_range(fan_dir / "fan_zero_rpm_enable")
+    if z_val is not None:
+        fc.zero_rpm_enable = bool(z_val)
+
+    zs_val, zs_rng = _parse_single_od_value_and_range(fan_dir / "fan_zero_rpm_stop_temperature")
+    if zs_val is not None:
+        fc.zero_rpm_stop_temp = zs_val
+    if zs_rng is not None:
+        fc.zero_rpm_stop_range = zs_rng
+
+    mp_val, mp_rng = _parse_single_od_value_and_range(fan_dir / "fan_minimum_pwm")
+    if mp_val is not None:
+        fc.minimum_pwm = mp_val
+    if mp_rng is not None:
+        fc.minimum_pwm_range = mp_rng
+
+    tt_val, tt_rng = _parse_single_od_value_and_range(fan_dir / "fan_target_temperature")
+    if tt_val is not None:
+        fc.target_temp = tt_val
+    if tt_rng is not None:
+        fc.target_temp_range = tt_rng
+
+    al_val, al_rng = _parse_single_od_value_and_range(fan_dir / "acoustic_limit_rpm_threshold")
+    if al_val is not None:
+        fc.acoustic_limit_rpm = al_val
+    if al_rng is not None:
+        fc.acoustic_limit_range = al_rng
+
+    at_val, at_rng = _parse_single_od_value_and_range(fan_dir / "acoustic_target_rpm_threshold")
+    if at_val is not None:
+        fc.acoustic_target_rpm = at_val
+    if at_rng is not None:
+        fc.acoustic_target_range = at_rng
+
+    return fc
 
 
 def read_gpu_telemetry(gpu: AmdGpuDevice) -> GpuTelemetry:

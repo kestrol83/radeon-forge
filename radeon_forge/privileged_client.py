@@ -25,6 +25,16 @@ class TuningSettings:
 
 
 @dataclass
+class FanControlSettings:
+    card: str
+    points: List[Dict[str, int]]  # [{"temp_c": 35, "speed_pct": 25}, ...]
+    zero_rpm_enable: Optional[bool] = None
+    zero_rpm_stop_temp: Optional[int] = None
+    minimum_pwm: Optional[int] = None
+    acoustic_limit_rpm: Optional[int] = None
+
+
+@dataclass
 class ApplyResult:
     ok: bool
     applied: List[str]
@@ -140,6 +150,56 @@ class PrivilegedController:
                         applied=[],
                         warnings=[],
                         error=resp.get("error", "Reset failed"),
+                    )
+                return ApplyResult(
+                    ok=True,
+                    applied=list(resp.get("applied", [])),
+                    warnings=list(resp.get("warnings", [])),
+                )
+            except Exception as exc:
+                self.close()
+                return ApplyResult(ok=False, applied=[], warnings=[], error=str(exc))
+
+    def apply_fan(self, fan: FanControlSettings, dry_run: bool = False) -> ApplyResult:
+        if dry_run:
+            pts = ", ".join(f"{p['temp_c']}°C:{p['speed_pct']}%" for p in fan.points)
+            return ApplyResult(ok=True, applied=[f"[DRY-RUN] fan_curve=[{pts}]"], warnings=[])
+
+        with self._lock:
+            try:
+                self._ensure_started()
+                payload = {"action": "apply_fan", **asdict(fan)}
+                resp = self._send_raw(payload)
+                if not resp.get("ok"):
+                    return ApplyResult(
+                        ok=False,
+                        applied=[],
+                        warnings=[],
+                        error=resp.get("error", "Fan curve apply failed"),
+                    )
+                return ApplyResult(
+                    ok=True,
+                    applied=list(resp.get("applied", [])),
+                    warnings=list(resp.get("warnings", [])),
+                )
+            except Exception as exc:
+                self.close()
+                return ApplyResult(ok=False, applied=[], warnings=[], error=str(exc))
+
+    def reset_fan(self, card: str, dry_run: bool = False) -> ApplyResult:
+        if dry_run:
+            return ApplyResult(ok=True, applied=["[DRY-RUN] fan reset to VBIOS Auto"], warnings=[])
+
+        with self._lock:
+            try:
+                self._ensure_started()
+                resp = self._send_raw({"action": "reset_fan", "card": card})
+                if not resp.get("ok"):
+                    return ApplyResult(
+                        ok=False,
+                        applied=[],
+                        warnings=[],
+                        error=resp.get("error", "Fan reset failed"),
                     )
                 return ApplyResult(
                     ok=True,

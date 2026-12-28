@@ -5,11 +5,11 @@ version: "${VERSION}"
 release: "1"
 section: "utils"
 priority: "optional"
-maintainer: "skeamznz <8285339+skeamznz@users.noreply.github.com>"
+maintainer: "kestrol83 <8285339+kestrol83@users.noreply.github.com>"
 description: |
   Automated AMD GPU overclocking, undervolting, and thermal telemetry suite for Linux.
   Includes native GTK4/Libadwaita AMD Black & Red UI and headless EGL/GLES 3.1 compute & VRAM integrity stress testing.
-homepage: "https://github.com/skeamznz/radeon-forge"
+homepage: "https://github.com/kestrol83/radeon-forge"
 license: "MIT"
 
 overrides:

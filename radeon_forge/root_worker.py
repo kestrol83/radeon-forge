@@ -182,6 +182,121 @@ def handle_reset(req: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "applied": applied, "warnings": []}
 
 
+def _parse_simple_range(path: Path) -> Optional[Tuple[int, int]]:
+    raw = _read_text(path) or ""
+    in_range = False
+    for line in raw.splitlines():
+        s = line.strip()
+        if s.upper() == "OD_RANGE:":
+            in_range = True
+            continue
+        if in_range:
+            m = re.search(r":\s*(\d+)\s+(\d+)", s)
+            if m:
+                return int(m.group(1)), int(m.group(2))
+    return None
+
+
+def _parse_fan_curve_ranges(path: Path) -> Tuple[Tuple[int, int], Tuple[int, int]]:
+    raw = _read_text(path) or ""
+    t_rng = (25, 100)
+    s_rng = (15, 100)
+    for line in raw.splitlines():
+        mt = re.search(r"temp\):\s*(\d+)C\s+(\d+)C", line, re.IGNORECASE)
+        if mt:
+            t_rng = (int(mt.group(1)), int(mt.group(2)))
+        ms = re.search(r"speed\):\s*(\d+)%\s+(\d+)%", line, re.IGNORECASE)
+        if ms:
+            s_rng = (int(ms.group(1)), int(ms.group(2)))
+    return t_rng, s_rng
+
+
+def handle_apply_fan(req: Dict[str, Any]) -> Dict[str, Any]:
+    card_name = str(req.get("card", "card0"))
+    dev, _ = _validate_amd_card(card_name)
+    fan_dir = dev / "gpu_od" / "fan_ctrl"
+    if not fan_dir.is_dir():
+        return {"ok": False, "error": "Hardware fan curve control (gpu_od/fan_ctrl) not supported by this GPU/kernel."}
+
+    applied: List[str] = []
+    warnings: List[str] = []
+
+    # 1. Zero RPM enable
+    if req.get("zero_rpm_enable") is not None:
+        p = fan_dir / "fan_zero_rpm_enable"
+        if p.is_file():
+            val = 1 if bool(req["zero_rpm_enable"]) else 0
+            _write_text(p, f"{val}\n")
+            _write_text(p, "c\n")
+            applied.append(f"zero_rpm={'ON' if val else 'OFF'}")
+
+    # 2. Single-value fan parameters
+    for key, fname, label in (
+        ("zero_rpm_stop_temp", "fan_zero_rpm_stop_temperature", "zero_rpm_stop"),
+        ("minimum_pwm", "fan_minimum_pwm", "min_pwm"),
+        ("acoustic_limit_rpm", "acoustic_limit_rpm_threshold", "acoustic_limit"),
+        ("target_temp", "fan_target_temperature", "target_temp"),
+    ):
+        if req.get(key) is not None:
+            p = fan_dir / fname
+            if p.is_file():
+                rng = _parse_simple_range(p)
+                val = _clamp(int(req[key]), rng)
+                _write_text(p, f"{val}\n")
+                _write_text(p, "c\n")
+                applied.append(f"{label}={val}")
+
+    # 3. 5-point Fan Curve (enforcing monotonic non-decreasing temp and speed)
+    pts = req.get("points")
+    if isinstance(pts, list) and pts:
+        curve_path = fan_dir / "fan_curve"
+        if curve_path.is_file():
+            t_rng, s_rng = _parse_fan_curve_ranges(curve_path)
+            prev_t, prev_s = t_rng[0], s_rng[0]
+            cleaned: List[Tuple[int, int, int]] = []
+            for idx, item in enumerate(pts[:5]):
+                t = max(prev_t, _clamp(int(item["temp_c"]), t_rng))
+                s = max(prev_s, _clamp(int(item["speed_pct"]), s_rng))
+                cleaned.append((idx, t, s))
+                prev_t, prev_s = t, s
+            for idx, t, s in cleaned:
+                _write_text(curve_path, f"{idx} {t} {s}\n")
+            _write_text(curve_path, "c\n")
+            applied.append(
+                "fan_curve=[" + ", ".join(f"{t}C:{s}%" for _, t, s in cleaned) + "]"
+            )
+
+    return {"ok": True, "applied": applied, "warnings": warnings}
+
+
+def handle_reset_fan(req: Dict[str, Any]) -> Dict[str, Any]:
+    card_name = str(req.get("card", "card0"))
+    dev, _ = _validate_amd_card(card_name)
+    fan_dir = dev / "gpu_od" / "fan_ctrl"
+    if not fan_dir.is_dir():
+        return {"ok": False, "error": "gpu_od/fan_ctrl directory not found."}
+
+    applied: List[str] = []
+    for fname in (
+        "fan_curve",
+        "fan_zero_rpm_enable",
+        "fan_zero_rpm_stop_temperature",
+        "fan_minimum_pwm",
+        "fan_target_temperature",
+        "acoustic_limit_rpm_threshold",
+        "acoustic_target_rpm_threshold",
+    ):
+        p = fan_dir / fname
+        if p.is_file():
+            try:
+                _write_text(p, "r\n")
+                _write_text(p, "c\n")
+                applied.append(f"{fname}=reset")
+            except OSError:
+                pass
+    return {"ok": True, "applied": applied, "warnings": []}
+
+
 def process_request(req: Dict[str, Any]) -> Dict[str, Any]:
     action = req.get("action")
     if action == "ping":
@@ -190,6 +305,10 @@ def process_request(req: Dict[str, Any]) -> Dict[str, Any]:
         return handle_apply(req)
     if action == "reset":
         return handle_reset(req)
+    if action == "apply_fan":
+        return handle_apply_fan(req)
+    if action == "reset_fan":
+        return handle_reset_fan(req)
     if action == "quit":
         return {"ok": True, "bye": True}
     return {"ok": False, "error": f"Unknown action: {action!r}"}

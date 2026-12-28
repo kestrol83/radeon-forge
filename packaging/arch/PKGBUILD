@@ -1,10 +1,10 @@
-# Maintainer: skeamznz <8285339+skeamznz@users.noreply.github.com>
+# Maintainer: kestrol83 <8285339+kestrol83@users.noreply.github.com>
 pkgname=radeon-forge
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Automated AMD GPU overclocking, undervolting, and thermal telemetry suite for Linux (CachyOS)"
 arch=('x86_64')
-url="https://github.com/skeamznz/radeon-forge"
+url="https://github.com/kestrol83/radeon-forge"
 license=('MIT')
 depends=(
     'python'
@@ -22,7 +22,7 @@ optdepends=(
     'mesa-utils: OpenGL renderer info in Driver tab'
     'lm_sensors: Additional motherboard Super-I/O sensor support'
 )
-source=("${pkgname}-${pkgver}.tar.gz::https://github.com/skeamznz/radeon-forge/archive/refs/tags/v${pkgver}.tar.gz")
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/kestrol83/radeon-forge/archive/refs/tags/v${pkgver}.tar.gz")
 sha256sums=('SKIP')
 
 build() {

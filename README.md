@@ -5,12 +5,16 @@ A native GTK4 / Libadwaita AMD Radeon Black & Red overclocking, undervolting, th
 ## Features
 
 - **AMD Black & Red Native Linux UI**: Crisp GTK4 + Libadwaita dark interface with custom Cairo 60-second live temperature charts.
-- **Automated Overclock & Undervolt Engine (`Auto Overclock`)**:
-  - Four modes: **Full Auto Tune**, **Auto Undervolt**, **Auto Core OC**, and **Auto VRAM OC**.
+- **Automated Overclock, Undervolt & Efficiency Engine (`Auto Overclock`)**:
+  - Five modes: **Full Auto Tune**, **Efficiency UV (Stock Perf, Lower Power)**, **Auto Undervolt**, **Auto Core OC**, and **Auto VRAM OC**.
+  - **Efficiency UV** benchmarks true stock performance, finds your lowest stable undervolt, and steps the Power Limit down while maintaining stock performance (within your chosen tolerance) for significantly lower watts and temperatures.
   - Built-in headless **EGL / OpenGL ES 3.1 Compute Shader** stress & integrity runner (`native/gpu_stress`):
     - Heavy ALU compute pass (GFLOPS) for Core OC & Undervolt stability.
     - 128 MB ping-pong VRAM bandwidth & bit-exact checksum pass (GB/s) that catches **silent VRAM corruption** and **GDDR6 ECC/EDC throughput regression**.
-  - Configurable thermal abort ceilings (Junction / VRAM / Edge), daily-stability safety backoff, Dry-Run simulation mode, and instant rollback to baseline on failure or emergency stop.
+  - **Multi-layer `amdgpu` Crash & Reset Protection**: Monitors `journalctl -k` for `GPU reset` / ring timeout / wedged events, checks `glGetGraphicsResetStatus()`, detects dispatch stalls (>1.5s), verifies OverDrive sysfs readback after every pass, immediately halts on any driver reset, waits for GPU recovery, and restores safe settings with safety backoff.
+- **Custom Hardware Fan Curve Editor (`Fan Curve`)**:
+  - Interactive draggable 5-point Hotspot °C vs. Fan % Cairo graph with live temperature/PWM crosshair marker and **Quiet / Balanced / Aggressive** presets.
+  - Native RDNA 3 / RDNA 4 `gpu_od/fan_ctrl/` support: **Zero RPM Mode**, **Zero RPM Stop Temp**, **Minimum Fan PWM**, **Acoustic RPM Limit**, and one-click **Reset to VBIOS Auto**.
 - **Manual Tuning**:
   - Core Clock Offset (`OD_SCLK_OFFSET` on RDNA 4, or Max `OD_SCLK` on RDNA 2/3).
   - Voltage Offset / Undervolt (`OD_VDDGFX_OFFSET`).
@@ -30,7 +34,7 @@ A native GTK4 / Libadwaita AMD Radeon Black & Red overclocking, undervolting, th
 
 ### CachyOS / Arch Linux (Recommended)
 
-Download the `.pkg.tar.zst` package from the [Releases](https://github.com/skeamznz/radeon-forge/releases) page and install with `pacman`:
+Download the `.pkg.tar.zst` package from the [Releases](https://github.com/kestrol83/radeon-forge/releases) page and install with `pacman`:
 
 ```bash
 sudo pacman -U radeon-forge-*.pkg.tar.zst
@@ -39,14 +43,14 @@ sudo pacman -U radeon-forge-*.pkg.tar.zst
 Or build from the included `PKGBUILD`:
 
 ```bash
-git clone https://github.com/skeamznz/radeon-forge.git
+git clone https://github.com/kestrol83/radeon-forge.git
 cd radeon-forge/packaging/arch
 makepkg -si
 ```
 
 ### Debian / Ubuntu / Pop!_OS
 
-Download the `.deb` package from [Releases](https://github.com/skeamznz/radeon-forge/releases):
+Download the `.deb` package from [Releases](https://github.com/kestrol83/radeon-forge/releases):
 
 ```bash
 sudo apt install ./radeon-forge_*.deb
@@ -54,7 +58,7 @@ sudo apt install ./radeon-forge_*.deb
 
 ### Fedora / Nobara / openSUSE
 
-Download the `.rpm` package from [Releases](https://github.com/skeamznz/radeon-forge/releases):
+Download the `.rpm` package from [Releases](https://github.com/kestrol83/radeon-forge/releases):
 
 ```bash
 sudo dnf install ./radeon-forge-*.rpm
@@ -63,7 +67,7 @@ sudo dnf install ./radeon-forge-*.rpm
 ### Run Directly From Source
 
 ```bash
-git clone https://github.com/skeamznz/radeon-forge.git
+git clone https://github.com/kestrol83/radeon-forge.git
 cd radeon-forge
 ./run.sh
 ```
