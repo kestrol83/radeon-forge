@@ -21,11 +21,11 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc make libegl-dev libgles-dev python3
+          sudo apt-get install -y gcc make libegl-dev libgles-dev python3 curl
 
       - name: Build native GPU stress runner and check Python syntax
         run: |
-          make build
+          make build CFLAGS="-march=x86-64 -mtune=generic -O2 -Wall -Wextra"
           python3 -m py_compile radeon_forge/*.py radeon_forge/ui/*.py
 
       - name: Stage installation tree
@@ -33,16 +33,20 @@ jobs:
           make install DESTDIR="$PWD/stage" PREFIX=/usr
 
       - name: Install nFPM
-        uses: goreleaser/nfpm-action@v2
-        with:
-          version: v2.41.1
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          NFPM_VER=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/goreleaser/nfpm/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VER}/nfpm_${NFPM_VER#v}_Linux_x86_64.tar.gz" | sudo tar -xz -C /usr/local/bin nfpm
+          nfpm --version
 
-      - name: Build .deb and .rpm packages
+      - name: Build Arch/CachyOS (.pkg.tar.zst), Debian (.deb), and Fedora (.rpm) packages
         env:
           VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.1.0' }}
         run: |
           export VERSION="${VERSION#v}"
           mkdir -p dist
+          nfpm package --config packaging/nfpm.yaml --packager archlinux --target dist/
           nfpm package --config packaging/nfpm.yaml --packager deb --target dist/
           nfpm package --config packaging/nfpm.yaml --packager rpm --target dist/
           ls -lh dist/
@@ -53,11 +57,16 @@ jobs:
           name: radeon-forge-packages
           path: dist/*
 
-      - name: Attach packages to GitHub Release (on tag)
+      - name: Publish packages to GitHub Release (on tag)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*.deb
-            dist/*.rpm
-            packaging/arch/PKGBUILD
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* packaging/arch/PKGBUILD --clobber
+          else
+            gh release create "$TAG" dist/* packaging/arch/PKGBUILD \
+              --title "RadeonForge $TAG" \
+              --generate-notes
+          fi
