@@ -1,0 +1,76 @@
+name: Security & Antivirus Scan
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  pull_request:
+    branches: ["main"]
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  antivirus-and-security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install build, ClamAV antivirus, and Bandit security scanner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc make libegl-dev libgles-dev python3 python3-pip curl clamav clamav-freshclam
+          pip3 install --break-system-packages bandit
+
+      - name: Build binary and stage packages
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          make build CFLAGS="-march=x86-64 -mtune=generic -O2 -Wall -Wextra"
+          make install DESTDIR="$PWD/stage" PREFIX=/usr
+          NFPM_VER=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/goreleaser/nfpm/releases/latest | python3 -c "import sys,json; print(json.load(sys.stdin)['tag_name'])")
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/${NFPM_VER}/nfpm_${NFPM_VER#v}_Linux_x86_64.tar.gz" | sudo tar -xz -C /usr/local/bin nfpm
+          export VERSION="0.3.0"
+          mkdir -p dist
+          nfpm package --config packaging/nfpm.yaml --packager archlinux --target dist/
+          nfpm package --config packaging/nfpm.yaml --packager deb --target dist/
+          nfpm package --config packaging/nfpm.yaml --packager rpm --target dist/
+
+      - name: Update ClamAV malware signature database
+        run: |
+          sudo systemctl stop clamav-freshclam 2>/dev/null || true
+          sudo freshclam || true
+
+      - name: Run ClamAV Antivirus Scan on source, binary, and packages
+        run: |
+          set -o pipefail
+          clamscan --version | tee /tmp/clamav_report.txt
+          clamscan --recursive --infected --exclude-dir="^\.git$" . | tee -a /tmp/clamav_report.txt
+
+      - name: Run Bandit Python Static Security Audit
+        run: |
+          bandit -r radeon_forge -ll -s B404,B603,B607 | tee /tmp/bandit_report.txt
+
+      - name: Publish Public Security & SHA-256 Report Summary
+        run: |
+          {
+            echo "## RadeonForge Automated Security & Antivirus Report"
+            echo ""
+            echo "### ClamAV Antivirus Scan"
+            echo '```text'
+            cat /tmp/clamav_report.txt
+            echo '```'
+            echo ""
+            echo "### Package SHA-256 Checksums & VirusTotal Lookup Links"
+            echo "| File | SHA-256 | VirusTotal |"
+            echo "| :--- | :--- | :--- |"
+            for f in dist/* native/gpu_stress; do
+              HASH=$(sha256sum "$f" | awk '{print $1}')
+              BASE=$(basename "$f")
+              echo "| \`$BASE\` | \`$HASH\` | [Check on VirusTotal](https://www.virustotal.com/gui/file/$HASH) |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
