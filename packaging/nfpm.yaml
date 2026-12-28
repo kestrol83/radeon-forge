@@ -2,6 +2,7 @@ name: "radeon-forge"
 arch: "amd64"
 platform: "linux"
 version: "${VERSION}"
+release: "1"
 section: "utils"
 priority: "optional"
 maintainer: "skeamznz <8285339+skeamznz@users.noreply.github.com>"
@@ -12,6 +13,16 @@ homepage: "https://github.com/skeamznz/radeon-forge"
 license: "MIT"
 
 overrides:
+  archlinux:
+    depends:
+      - python
+      - python-gobject
+      - gtk4
+      - libadwaita
+      - mesa
+      - libglvnd
+      - polkit
+      - pciutils
   deb:
     depends:
       - python3
