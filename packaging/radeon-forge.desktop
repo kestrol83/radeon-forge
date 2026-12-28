@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RadeonForge
+Comment=Automated AMD GPU Overclocking & Telemetry Suite for Linux
+Exec=/usr/bin/radeon-forge
+Icon=radeon-forge
+Terminal=false
+Categories=System;HardwareSettings;Monitor;
+Keywords=AMD;Radeon;GPU;Overclock;Undervolt;CachyOS;
+StartupWMClass=org.cachyos.RadeonForge

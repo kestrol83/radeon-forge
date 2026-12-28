@@ -1,0 +1,323 @@
+/* RadeonForge - AMD Radeon Adrenalin Black & Red Theme (GTK4 + Libadwaita) */
+
+window,
+.background {
+    background-color: #09090c;
+    color: #f3f4f6;
+    font-family: "Inter", "Noto Sans", "Cantarell", sans-serif;
+}
+
+headerbar {
+    background-color: #0e0e13;
+    border-bottom: 1px solid #261417;
+    box-shadow: none;
+    min-height: 48px;
+}
+
+.brand-title {
+    font-size: 16px;
+    font-weight: 800;
+    letter-spacing: 0.8px;
+    color: #ffffff;
+}
+
+.brand-accent {
+    color: #ed1c24;
+    font-weight: 900;
+}
+
+.brand-subtitle {
+    font-size: 11px;
+    color: #9ca3af;
+    letter-spacing: 0.4px;
+}
+
+/* Left Sidebar Navigation */
+.rf-sidebar {
+    background-color: #0d0d12;
+    border-right: 1px solid #23232c;
+    padding: 14px 10px;
+}
+
+.nav-btn {
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 11px 14px;
+    color: #b4b7c2;
+    font-weight: 600;
+    font-size: 13.5px;
+    transition: all 140ms ease;
+}
+
+.nav-btn:hover {
+    background-color: #171720;
+    color: #ffffff;
+}
+
+.nav-btn.active {
+    background-color: rgba(237, 28, 36, 0.16);
+    border-color: rgba(237, 28, 36, 0.65);
+    color: #ffffff;
+    box-shadow: inset 3px 0 0 #ed1c24;
+}
+
+/* Cards & Panels */
+.rf-card {
+    background-color: #131319;
+    border: 1px solid #252530;
+    border-radius: 12px;
+    padding: 16px;
+}
+
+.rf-card-hero {
+    background: linear-gradient(135deg, #171216 0%, #121218 65%, #1c1014 100%);
+    border: 1px solid #3a1a1f;
+    border-top: 2px solid #ed1c24;
+    border-radius: 12px;
+    padding: 18px;
+}
+
+.rf-subcard {
+    background-color: #0e0e13;
+    border: 1px solid #22222c;
+    border-radius: 10px;
+    padding: 12px 14px;
+}
+
+.section-title {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 1px;
+    color: #ed1c24;
+}
+
+.card-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.muted-label {
+    color: #9ca3af;
+    font-size: 12px;
+}
+
+.mono-val {
+    font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.kpi-value {
+    font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+    font-size: 22px;
+    font-weight: 800;
+    color: #ffffff;
+}
+
+.kpi-unit {
+    font-size: 12px;
+    color: #9ca3af;
+    font-weight: 600;
+}
+
+.kpi-label {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.7px;
+    color: #8b90a0;
+}
+
+/* Badges */
+.badge-ok {
+    background-color: rgba(34, 197, 94, 0.16);
+    border: 1px solid rgba(34, 197, 94, 0.55);
+    color: #4ade80;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.badge-warn {
+    background-color: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.55);
+    color: #fbbf24;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.badge-red {
+    background-color: rgba(237, 28, 36, 0.18);
+    border: 1px solid rgba(237, 28, 36, 0.65);
+    color: #ff5c63;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 11px;
+    font-weight: 700;
+}
+
+/* Primary AMD Crimson Buttons */
+.btn-amd-primary {
+    background: linear-gradient(180deg, #f2262e 0%, #c8131a 100%);
+    color: #ffffff;
+    font-weight: 700;
+    border: 1px solid #ff474f;
+    border-radius: 8px;
+    padding: 9px 18px;
+}
+
+.btn-amd-primary:hover {
+    background: linear-gradient(180deg, #ff3840 0%, #dc1921 100%);
+}
+
+.btn-amd-primary:disabled {
+    background: #38181b;
+    border-color: #4f2024;
+    color: #9ca3af;
+}
+
+.btn-amd-secondary {
+    background-color: #1c1c24;
+    color: #e5e7eb;
+    font-weight: 600;
+    border: 1px solid #323240;
+    border-radius: 8px;
+    padding: 9px 15px;
+}
+
+.btn-amd-secondary:hover {
+    background-color: #262632;
+    border-color: #4b4b5e;
+}
+
+.btn-amd-danger {
+    background-color: #3a1216;
+    color: #ff6b72;
+    font-weight: 700;
+    border: 1px solid #ed1c24;
+    border-radius: 8px;
+    padding: 9px 16px;
+}
+
+.btn-amd-danger:hover {
+    background-color: #54171d;
+}
+
+/* Segmented Toggle Pills (Normal / Fast Timing, Presets, Modes) */
+.seg-box {
+    background-color: #0b0b0f;
+    border: 1px solid #282834;
+    border-radius: 9px;
+    padding: 3px;
+}
+
+.seg-btn {
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    color: #9ca3af;
+    font-weight: 700;
+    font-size: 12.5px;
+    padding: 7px 14px;
+}
+
+.seg-btn:checked {
+    background-color: #ed1c24;
+    color: #ffffff;
+}
+
+.seg-btn:disabled {
+    color: #555966;
+}
+
+/* Sliders (GTK4 Scale) */
+scale trough {
+    background-color: #22222c;
+    border-radius: 6px;
+    min-height: 7px;
+}
+
+scale highlight {
+    background: linear-gradient(90deg, #b31217 0%, #ed1c24 65%, #ff3b42 100%);
+    border-radius: 6px;
+}
+
+scale slider {
+    background-color: #ffffff;
+    border: 2px solid #ed1c24;
+    border-radius: 999px;
+    min-width: 18px;
+    min-height: 18px;
+    box-shadow: 0 0 6px rgba(237, 28, 36, 0.55);
+}
+
+/* Thermal Progress Bars */
+progressbar trough {
+    background-color: #1e1e28;
+    border-radius: 6px;
+    min-height: 8px;
+}
+
+progressbar.temp-cool progress {
+    background-color: #22c55e;
+    border-radius: 6px;
+}
+
+progressbar.temp-warm progress {
+    background-color: #f59e0b;
+    border-radius: 6px;
+}
+
+progressbar.temp-hot progress {
+    background-color: #ed1c24;
+    border-radius: 6px;
+}
+
+progressbar.rf-progress progress {
+    background: linear-gradient(90deg, #b31217 0%, #ed1c24 55%, #ff474f 100%);
+    border-radius: 6px;
+}
+
+/* Switch */
+switch {
+    background-color: #252532;
+    border: 1px solid #353546;
+}
+
+switch:checked {
+    background-color: #ed1c24;
+    border-color: #ff474f;
+}
+
+/* Console / Log View */
+.rf-console {
+    background-color: #08080b;
+    border: 1px solid #262632;
+    border-radius: 8px;
+    font-family: "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", monospace;
+    font-size: 12px;
+    color: #e5e7eb;
+    padding: 8px;
+}
+
+.info-banner {
+    background-color: rgba(245, 158, 11, 0.10);
+    border: 1px solid rgba(245, 158, 11, 0.40);
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: #fde68a;
+    font-size: 12px;
+}
+
+.red-banner {
+    background-color: rgba(237, 28, 36, 0.12);
+    border: 1px solid rgba(237, 28, 36, 0.45);
+    border-radius: 8px;
+    padding: 10px 12px;
+    color: #fecaca;
+    font-size: 12px;
+}

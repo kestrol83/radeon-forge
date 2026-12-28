@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>RadeonForge</vendor>
+  <vendor_url>https://github.com/skeamznz/radeon-forge</vendor_url>
+  <action id="org.cachyos.radeonforge.apply">
+    <description>Apply AMD GPU OverDrive tuning settings</description>
+    <message>Authentication is required by RadeonForge to apply AMD GPU clocks, voltage, and power limit.</message>
+    <icon_name>radeon-forge</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/radeon-forge/radeon-forge-worker</annotate>
+  </action>
+</policyconfig>

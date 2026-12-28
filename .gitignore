@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+native/gpu_stress
+dist/
+build/
+*.pkg.tar.zst
+*.deb
+*.rpm
+packaging/arch/src/
+packaging/arch/pkg/
+packaging/arch/*.tar.gz
+packaging/arch/*.pkg.tar.zst
+.DS_Store
