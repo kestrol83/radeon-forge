@@ -19,7 +19,7 @@ from ..presets import SafePreset, build_safe_presets
 from ..privileged_client import FanControlSettings, PrivilegedController, TuningSettings
 from ..profiles import (
     delete_profile,
-    generate_systemd_service,
+    get_boot_service_status,
     load_profiles,
     save_profile,
 )
@@ -94,6 +94,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self._build_ui()
         self._sync_tuning_controls_from_hardware()
         self._sync_fan_controls_from_hardware()
+        self._refresh_boot_status_badge()
         self._refresh_driver_info_async()
         self._poll_telemetry()
 
@@ -515,6 +516,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         btn_edit.connect("clicked", self._on_customize_preset, preset)
 
         btns.append(btn_apply)
+        if preset.key != "stock":
+            btn_boot = Gtk.Button(label="On Boot")
+            btn_boot.add_css_class("btn-amd-secondary")
+            btn_boot.set_tooltip_text("Apply this preset automatically on every boot (no terminal needed)")
+            btn_boot.connect("clicked", lambda _b, p=preset: self._open_apply_on_boot_dialog(p.settings))
+            btns.append(btn_boot)
         btns.append(btn_edit)
         card.append(btns)
 
@@ -581,12 +588,14 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         btn_save = Gtk.Button(label="Save")
         btn_save.add_css_class("btn-amd-secondary")
         btn_save.connect("clicked", self._on_save_profile_dialog)
+        self.boot_status_badge = Gtk.Label(label="BOOT: OFF")
+        self.boot_status_badge.add_css_class("badge-neutral")
         btn_boot = Gtk.Button(label="Apply on Boot")
         btn_boot.add_css_class("btn-amd-secondary")
-        btn_boot.set_tooltip_text("Generate a CachyOS systemd service to apply these settings at boot")
-        btn_boot.connect("clicked", self._on_export_systemd)
+        btn_boot.set_tooltip_text("Enable or disable applying these settings automatically on Linux boot (no terminal needed)")
+        btn_boot.connect("clicked", self._on_apply_on_boot_manual)
 
-        for w in (plbl, self.profile_dropdown, btn_load, btn_del, btn_save, btn_boot):
+        for w in (plbl, self.profile_dropdown, btn_load, btn_del, btn_save, self.boot_status_badge, btn_boot):
             prof_card.append(w)
         box.append(prof_card)
 
@@ -1041,9 +1050,15 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.btn_save_auto.set_sensitive(False)
         self.btn_save_auto.connect("clicked", self._on_save_auto_result)
 
+        self.btn_boot_auto = Gtk.Button(label="Apply Result on Boot")
+        self.btn_boot_auto.add_css_class("btn-amd-secondary")
+        self.btn_boot_auto.set_sensitive(False)
+        self.btn_boot_auto.connect("clicked", self._on_boot_auto_result)
+
         ctrl.append(self.btn_start_auto)
         ctrl.append(self.btn_stop_auto)
         ctrl.append(self.btn_save_auto)
+        ctrl.append(self.btn_boot_auto)
         cfg_card.append(ctrl)
         box.append(cfg_card)
 
@@ -1533,26 +1548,129 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         dlg.connect("response", on_resp)
         dlg.present()
 
-    def _on_export_systemd(self, *_args) -> None:
-        settings = self._gather_manual_settings()
-        if settings is None:
+    def _refresh_boot_status_badge(self) -> None:
+        if not hasattr(self, "boot_status_badge"):
             return
-        unit_text = generate_systemd_service(settings)
-        out_path = Path.home() / ".config" / "radeon-forge" / "radeon-forge-apply.service"
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(unit_text, encoding="utf-8")
+        st = get_boot_service_status()
+        self.boot_status_badge.remove_css_class("badge-ok")
+        self.boot_status_badge.remove_css_class("badge-neutral")
+        if st.enabled:
+            self.boot_status_badge.set_text("BOOT: ON")
+            self.boot_status_badge.add_css_class("badge-ok")
+            self.boot_status_badge.set_tooltip_text(f"Active on boot: {st.summary}")
+        else:
+            self.boot_status_badge.set_text("BOOT: OFF")
+            self.boot_status_badge.add_css_class("badge-neutral")
+            self.boot_status_badge.set_tooltip_text("Not enabled on boot")
 
+    def _gather_fan_settings(self) -> Optional[FanControlSettings]:
+        if not self.gpu or not hasattr(self, "fan_canvas"):
+            return None
+        pts = [{"temp_c": int(t), "speed_pct": int(s)} for (t, s) in self.fan_canvas.points[:5]]
+        return FanControlSettings(
+            card=self.gpu.card_name,
+            points=pts,
+            zero_rpm_enable=self.sw_zero_rpm.get_active(),
+            zero_rpm_stop_temp=int(self.spin_zero_rpm_temp.get_value()),
+            minimum_pwm=int(self.spin_min_pwm.get_value()),
+            acoustic_limit_rpm=int(self.spin_acoustic_limit.get_value()),
+        )
+
+    def _on_apply_on_boot_manual(self, *_args) -> None:
+        settings = self._gather_manual_settings()
+        if settings is not None:
+            self._open_apply_on_boot_dialog(settings)
+
+    def _on_boot_auto_result(self, *_args) -> None:
+        if self._last_tune_report and self._last_tune_report.best_settings:
+            self._open_apply_on_boot_dialog(self._last_tune_report.best_settings)
+
+    def _open_apply_on_boot_dialog(self, settings: TuningSettings) -> None:
+        st = get_boot_service_status()
+        parts = []
+        if settings.vddgfx_offset_mv is not None:
+            parts.append(f"Voltage: {settings.vddgfx_offset_mv:+d} mV")
+        if settings.sclk_offset_mhz is not None:
+            parts.append(f"Core Offset: {settings.sclk_offset_mhz:+d} MHz")
+        if settings.power_cap_w is not None:
+            parts.append(f"Power Limit: {settings.power_cap_w:.0f} W")
+        if settings.mclk_max_mhz is not None:
+            parts.append(f"Memory: {settings.mclk_max_mhz} MHz")
+        target_summary = " · ".join(parts) or "Current tuning settings"
+
+        status_line = (
+            f"Currently enabled: {st.summary}"
+            if st.enabled
+            else "Currently not enabled on boot."
+        )
         dlg = Adw.MessageDialog(
             transient_for=self,
-            heading="Boot Service Created",
+            heading="Apply Settings on Boot",
             body=(
-                f"Saved to:\n{out_path}\n\n"
-                f"Enable on boot:\n"
-                f"sudo cp {out_path} /etc/systemd/system/\n"
-                f"sudo systemctl enable --now radeon-forge-apply.service"
+                f"{status_line}\n\n"
+                f"Settings to apply at startup:\n{target_summary}\n\n"
+                f"RadeonForge will automatically install and enable the systemd service "
+                f"after a single password prompt — no terminal commands needed."
             ),
         )
-        dlg.add_response("ok", "Done")
+
+        extra = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        extra.set_halign(Gtk.Align.CENTER)
+        sw_fan = Gtk.Switch(active=bool(self.fan_state.available and not self.fan_state.using_vbios_default))
+        lbl_fan = Gtk.Label(label="Also apply custom Fan Curve on boot")
+        lbl_fan.add_css_class("muted-label")
+        extra.append(sw_fan)
+        extra.append(lbl_fan)
+        if self.fan_state.available:
+            dlg.set_extra_child(extra)
+
+        dlg.add_response("cancel", "Cancel")
+        if st.enabled:
+            dlg.add_response("disable", "Disable Boot Service")
+            dlg.set_response_appearance("disable", Adw.ResponseAppearance.DESTRUCTIVE)
+        dlg.add_response("enable", "Enable on Boot")
+        dlg.set_response_appearance("enable", Adw.ResponseAppearance.SUGGESTED)
+
+        dry = self.manual_dry_run_switch.get_active()
+
+        def on_resp(_d, resp_id: str) -> None:
+            if resp_id == "enable":
+                fan_cfg = self._gather_fan_settings() if (self.fan_state.available and sw_fan.get_active()) else None
+
+                def worker() -> None:
+                    res = self.controller.install_boot_service(settings, fan=fan_cfg, dry_run=dry)
+
+                    def done() -> bool:
+                        if res.ok:
+                            self._refresh_boot_status_badge()
+                            if not dry:
+                                self._sync_tuning_controls_from_hardware()
+                            self._show_toast("Apply on Boot enabled! Settings will auto-apply at startup.", timeout=4)
+                        else:
+                            self._show_toast(f"Could not enable boot service: {res.error}", timeout=6)
+                        return False
+
+                    GLib.idle_add(done)
+
+                threading.Thread(target=worker, daemon=True).start()
+
+            elif resp_id == "disable":
+                def worker() -> None:
+                    res = self.controller.remove_boot_service(dry_run=dry)
+
+                    def done() -> bool:
+                        if res.ok:
+                            self._refresh_boot_status_badge()
+                            self._show_toast("Apply on Boot disabled and removed.", timeout=4)
+                        else:
+                            self._show_toast(f"Could not disable boot service: {res.error}", timeout=6)
+                        return False
+
+                    GLib.idle_add(done)
+
+                threading.Thread(target=worker, daemon=True).start()
+
+        dlg.connect("response", on_resp)
         dlg.present()
 
     # ----------------------------------------------------------- Auto-Tune Flow
@@ -1610,6 +1728,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.btn_start_auto.set_sensitive(False)
         self.btn_stop_auto.set_sensitive(True)
         self.btn_save_auto.set_sensitive(False)
+        self.btn_boot_auto.set_sensitive(False)
         self._last_tune_report = None
 
         self.active_tuner = AutoTunerEngine(self.gpu, self.controller, self.stress_runner)
@@ -1625,7 +1744,9 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
                 self._last_tune_report = report
                 self.btn_start_auto.set_sensitive(True)
                 self.btn_stop_auto.set_sensitive(False)
-                self.btn_save_auto.set_sensitive(bool(report.success and report.best_settings))
+                can_save = bool(report.success and report.best_settings)
+                self.btn_save_auto.set_sensitive(can_save)
+                self.btn_boot_auto.set_sensitive(can_save)
                 self.auto_status_lbl.set_text(report.summary)
                 if not cfg.dry_run:
                     self._sync_tuning_controls_from_hardware()

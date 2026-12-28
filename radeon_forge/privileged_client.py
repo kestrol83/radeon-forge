@@ -210,6 +210,65 @@ class PrivilegedController:
                 self.close()
                 return ApplyResult(ok=False, applied=[], warnings=[], error=str(exc))
 
+    def install_boot_service(
+        self,
+        settings: TuningSettings,
+        fan: Optional[FanControlSettings] = None,
+        dry_run: bool = False,
+    ) -> ApplyResult:
+        if dry_run:
+            return ApplyResult(ok=True, applied=["[DRY-RUN] boot service enabled"], warnings=[])
+
+        with self._lock:
+            try:
+                self._ensure_started()
+                payload: Dict[str, Any] = {
+                    "action": "install_boot_service",
+                    "tuning": asdict(settings),
+                }
+                if fan is not None:
+                    payload["fan"] = asdict(fan)
+                resp = self._send_raw(payload)
+                if not resp.get("ok"):
+                    return ApplyResult(
+                        ok=False,
+                        applied=[],
+                        warnings=[],
+                        error=resp.get("error", "Failed to enable boot service"),
+                    )
+                return ApplyResult(
+                    ok=True,
+                    applied=list(resp.get("applied", [])),
+                    warnings=list(resp.get("warnings", [])),
+                )
+            except Exception as exc:
+                self.close()
+                return ApplyResult(ok=False, applied=[], warnings=[], error=str(exc))
+
+    def remove_boot_service(self, dry_run: bool = False) -> ApplyResult:
+        if dry_run:
+            return ApplyResult(ok=True, applied=["[DRY-RUN] boot service disabled"], warnings=[])
+
+        with self._lock:
+            try:
+                self._ensure_started()
+                resp = self._send_raw({"action": "remove_boot_service"})
+                if not resp.get("ok"):
+                    return ApplyResult(
+                        ok=False,
+                        applied=[],
+                        warnings=[],
+                        error=resp.get("error", "Failed to disable boot service"),
+                    )
+                return ApplyResult(
+                    ok=True,
+                    applied=list(resp.get("applied", [])),
+                    warnings=list(resp.get("warnings", [])),
+                )
+            except Exception as exc:
+                self.close()
+                return ApplyResult(ok=False, applied=[], warnings=[], error=str(exc))
+
     def close(self) -> None:
         proc = self._proc
         self._proc = None

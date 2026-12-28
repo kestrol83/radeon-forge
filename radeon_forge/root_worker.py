@@ -12,12 +12,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
 CARD_RE = re.compile(r"^card[0-9]+$")
+BOOT_CONFIG_DIR = Path("/etc/radeon-forge")
+BOOT_PROFILE_PATH = BOOT_CONFIG_DIR / "boot-profile.json"
+SYSTEMD_UNIT_NAME = "radeon-forge-apply.service"
+SYSTEMD_UNIT_PATH = Path("/etc/systemd/system") / SYSTEMD_UNIT_NAME
 
 
 def _read_text(path: Path) -> Optional[str]:
@@ -297,6 +302,121 @@ def handle_reset_fan(req: Dict[str, Any]) -> Dict[str, Any]:
     return {"ok": True, "applied": applied, "warnings": []}
 
 
+def _resolve_boot_worker_cmd() -> str:
+    installed_worker = Path("/usr/lib/radeon-forge/radeon-forge-worker")
+    if installed_worker.is_file() and os.access(installed_worker, os.X_OK):
+        return f"{installed_worker} --boot-file {BOOT_PROFILE_PATH}"
+    this_script = Path(__file__).resolve()
+    return f"{sys.executable} {this_script} --boot-file {BOOT_PROFILE_PATH}"
+
+
+def handle_install_boot_service(req: Dict[str, Any]) -> Dict[str, Any]:
+    """Install and enable systemd boot-apply service directly without needing a terminal."""
+    tuning = req.get("tuning")
+    if not isinstance(tuning, dict):
+        return {"ok": False, "error": "Missing tuning settings payload."}
+
+    card_name = str(tuning.get("card", "card0"))
+    _validate_amd_card(card_name)
+
+    fan = req.get("fan")
+    if fan is not None and not isinstance(fan, dict):
+        fan = None
+
+    # Apply immediately first so we know the hardware accepts these settings cleanly
+    apply_resp = handle_apply(tuning)
+    if not apply_resp.get("ok"):
+        return apply_resp
+
+    fan_applied: List[str] = []
+    if fan is not None:
+        fan_resp = handle_apply_fan(fan)
+        if not fan_resp.get("ok"):
+            return fan_resp
+        fan_applied = list(fan_resp.get("applied", []))
+
+    BOOT_CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    boot_data: Dict[str, Any] = {"tuning": tuning}
+    if fan is not None:
+        boot_data["fan"] = fan
+    BOOT_PROFILE_PATH.write_text(json.dumps(boot_data, indent=2) + "\n", encoding="utf-8")
+    os.chmod(BOOT_PROFILE_PATH, 0o644)
+
+    exec_cmd = _resolve_boot_worker_cmd()
+    unit_content = (
+        "[Unit]\n"
+        "Description=RadeonForge AMD GPU Profile Apply on Boot\n"
+        "After=multi-user.target\n\n"
+        "[Service]\n"
+        "Type=oneshot\n"
+        f"ExecStart={exec_cmd}\n\n"
+        "[Install]\n"
+        "WantedBy=multi-user.target\n"
+    )
+    SYSTEMD_UNIT_PATH.write_text(unit_content, encoding="utf-8")
+    os.chmod(SYSTEMD_UNIT_PATH, 0o644)
+
+    warnings: List[str] = []
+    try:
+        subprocess.run(["systemctl", "daemon-reload"], check=True, capture_output=True, text=True, timeout=15)
+        subprocess.run(["systemctl", "enable", SYSTEMD_UNIT_NAME], check=True, capture_output=True, text=True, timeout=15)
+    except FileNotFoundError:
+        warnings.append("systemctl not found; wrote service file only.")
+    except subprocess.CalledProcessError as exc:
+        return {
+            "ok": False,
+            "error": f"systemctl enable failed: {(exc.stderr or exc.stdout or str(exc)).strip()}",
+        }
+
+    applied = ["boot_service=enabled"] + list(apply_resp.get("applied", [])) + fan_applied
+    return {"ok": True, "applied": applied, "warnings": warnings}
+
+
+def handle_remove_boot_service() -> Dict[str, Any]:
+    """Disable and remove the systemd boot-apply service."""
+    warnings: List[str] = []
+    try:
+        subprocess.run(["systemctl", "disable", SYSTEMD_UNIT_NAME], check=False, capture_output=True, text=True, timeout=15)
+    except FileNotFoundError:
+        warnings.append("systemctl not found.")
+
+    removed: List[str] = []
+    for p in (SYSTEMD_UNIT_PATH, BOOT_PROFILE_PATH):
+        if p.exists():
+            p.unlink()
+            removed.append(str(p))
+
+    try:
+        subprocess.run(["systemctl", "daemon-reload"], check=False, capture_output=True, text=True, timeout=15)
+    except FileNotFoundError:
+        pass
+
+    return {"ok": True, "applied": ["boot_service=disabled"] + removed, "warnings": warnings}
+
+
+def handle_boot_file(path_str: str) -> Dict[str, Any]:
+    """Run saved boot profile JSON file at system startup."""
+    p = Path(path_str)
+    if not p.is_file():
+        return {"ok": False, "error": f"Boot profile file not found: {p}"}
+    data = json.loads(p.read_text(encoding="utf-8"))
+    applied: List[str] = []
+    warnings: List[str] = []
+    if isinstance(data.get("tuning"), dict):
+        r = handle_apply(data["tuning"])
+        if not r.get("ok"):
+            return r
+        applied.extend(r.get("applied", []))
+        warnings.extend(r.get("warnings", []))
+    if isinstance(data.get("fan"), dict):
+        r = handle_apply_fan(data["fan"])
+        if not r.get("ok"):
+            return r
+        applied.extend(r.get("applied", []))
+        warnings.extend(r.get("warnings", []))
+    return {"ok": True, "applied": applied, "warnings": warnings}
+
+
 def process_request(req: Dict[str, Any]) -> Dict[str, Any]:
     action = req.get("action")
     if action == "ping":
@@ -309,13 +429,26 @@ def process_request(req: Dict[str, Any]) -> Dict[str, Any]:
         return handle_apply_fan(req)
     if action == "reset_fan":
         return handle_reset_fan(req)
+    if action == "install_boot_service":
+        return handle_install_boot_service(req)
+    if action == "remove_boot_service":
+        return handle_remove_boot_service()
     if action == "quit":
         return {"ok": True, "bye": True}
     return {"ok": False, "error": f"Unknown action: {action!r}"}
 
 
 def main() -> int:
-    # One-shot mode via CLI arg `--oneshot '<json>'` (used by systemd boot service)
+    # Boot-file mode (invoked by radeon-forge-apply.service at Linux boot)
+    if len(sys.argv) >= 3 and sys.argv[1] == "--boot-file":
+        try:
+            resp = handle_boot_file(sys.argv[2])
+        except Exception as exc:
+            resp = {"ok": False, "error": str(exc)}
+        print(json.dumps(resp), flush=True)
+        return 0 if resp.get("ok") else 1
+
+    # One-shot mode via CLI arg `--oneshot '<json>'`
     if len(sys.argv) >= 3 and sys.argv[1] == "--oneshot":
         try:
             req = json.loads(sys.argv[2])
