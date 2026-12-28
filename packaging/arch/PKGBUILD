@@ -1,6 +1,6 @@
 # Maintainer: kestrol83 <8285339+kestrol83@users.noreply.github.com>
 pkgname=radeon-forge
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
 pkgdesc="Automated AMD GPU overclocking, undervolting, and thermal telemetry suite for Linux (CachyOS)"
 arch=('x86_64')

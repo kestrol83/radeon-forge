@@ -57,11 +57,13 @@ class AutoTuneReport:
     summary: str = ""
 
 
+MAX_SAFE_UV_MV = -70
+
 PRESET_PARAMS = {
     "conservative": {
-        "uv_step": 10,
-        "uv_floor": -60,
-        "uv_backoff": 15,
+        "uv_step": 5,
+        "uv_floor": -40,
+        "uv_backoff": 10,
         "sclk_step": 25,
         "sclk_cap": 150,
         "sclk_backoff": 25,
@@ -72,29 +74,29 @@ PRESET_PARAMS = {
         "power_cut_step": 15,
     },
     "balanced": {
-        "uv_step": 15,
-        "uv_floor": -90,
-        "uv_backoff": 15,
+        "uv_step": 5,
+        "uv_floor": -55,
+        "uv_backoff": 10,
         "sclk_step": 35,
-        "sclk_cap": 280,
+        "sclk_cap": 250,
         "sclk_backoff": 25,
         "mclk_step": 25,
-        "mclk_max_gain": 160,
+        "mclk_max_gain": 150,
         "mclk_backoff": 20,
-        "power_bump_pct": 1.15,
+        "power_bump_pct": 1.12,
         "power_cut_step": 15,
     },
     "aggressive": {
-        "uv_step": 15,
-        "uv_floor": -120,
-        "uv_backoff": 20,
+        "uv_step": 5,
+        "uv_floor": MAX_SAFE_UV_MV,
+        "uv_backoff": 10,
         "sclk_step": 50,
-        "sclk_cap": 400,
+        "sclk_cap": 350,
         "sclk_backoff": 25,
-        "mclk_step": 30,
-        "mclk_max_gain": 220,
+        "mclk_step": 25,
+        "mclk_max_gain": 200,
         "mclk_backoff": 15,
-        "power_bump_pct": 1.25,
+        "power_bump_pct": 1.20,
         "power_cut_step": 10,
     },
 }
@@ -436,10 +438,11 @@ class AutoTunerEngine:
         on_progress: Callable[[float, str], None],
     ) -> Optional[AutoTuneReport]:
         """Step VDDGFX_OFFSET downward safely; immediately halt & recover on any crash."""
-        on_log("--- Phase: Auto Undervolt (VDDGFX_OFFSET) ---")
+        on_log("--- Phase: Auto Undervolt (starting from 0 mV, -5 mV steps, max -70 mV) ---")
         lo_hw = od.vddgfx_offset_range.min_val
-        floor = max(lo_hw, params["uv_floor"])
-        cur_uv = best.vddgfx_offset_mv or 0
+        floor = max(lo_hw, MAX_SAFE_UV_MV, params["uv_floor"])
+        cur_uv = 0
+        best.vddgfx_offset_mv = 0
         step = params["uv_step"]
         steps_planned = max(1, abs(floor - cur_uv) // step)
         idx = 0

@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <clipPath id="badgeClip">
+      <rect x="14" y="14" width="228" height="228" rx="44"/>
+    </clipPath>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#20202a"/>
+      <stop offset="55%" stop-color="#111116"/>
+      <stop offset="100%" stop-color="#09090c"/>
+    </linearGradient>
+    <linearGradient id="redGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ff3b42"/>
+      <stop offset="55%" stop-color="#ed1c24"/>
+      <stop offset="100%" stop-color="#b80f16"/>
+    </linearGradient>
+    <linearGradient id="silverGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#d4d8e2"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Inner background clipped cleanly inside rounded corners -->
+  <g clip-path="url(#badgeClip)">
+    <rect x="10" y="10" width="236" height="236" fill="url(#bgGrad)"/>
+    <path d="M168 10 L246 10 L246 88 Z" fill="#ed1c24" opacity="0.22"/>
+    <rect x="30" y="210" width="196" height="6" rx="3" fill="url(#redGrad)"/>
+  </g>
+
+  <!-- Crisp outer AMD crimson border -->
+  <rect x="12" y="12" width="232" height="232" rx="46" fill="none" stroke="#ed1c24" stroke-width="8"/>
+
+  <!-- Bold geometric 'R' in AMD Crimson Red -->
+  <path d="M38 64 H95 C119 64 133 76 133 98 C133 115 124 126 109 131 L137 184 H108 L84 136 H64 V184 H38 Z M64 86 V115 H92 C102 115 107 109 107 100 C107 91 102 86 92 86 Z" fill="url(#redGrad)"/>
+
+  <!-- Bold geometric 'F' in Crisp Metallic White -->
+  <path d="M148 64 H220 V87 H174 V114 H212 V136 H174 V184 H148 Z" fill="url(#silverGrad)"/>
+</svg>

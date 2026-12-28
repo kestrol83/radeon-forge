@@ -7,8 +7,8 @@ section: "utils"
 priority: "optional"
 maintainer: "kestrol83 <8285339+kestrol83@users.noreply.github.com>"
 description: |
-  Automated AMD GPU overclocking, undervolting, and thermal telemetry suite for Linux.
-  Includes native GTK4/Libadwaita AMD Black & Red UI and headless EGL/GLES 3.1 compute & VRAM integrity stress testing.
+  Automated AMD GPU overclocking, undervolting, fan curves, and thermal telemetry suite for Linux.
+  Includes native GTK4/Libadwaita AMD Black & Red UI, safe community presets, and headless GPU stress testing.
 homepage: "https://github.com/kestrol83/radeon-forge"
 license: "MIT"
 
@@ -61,10 +61,14 @@ contents:
     dst: /usr/lib/radeon-forge/radeon_forge/
   - src: ./stage/usr/lib/radeon-forge/radeon_forge/ui/*
     dst: /usr/lib/radeon-forge/radeon_forge/ui/
-  - src: ./stage/usr/share/applications/radeon-forge.desktop
-    dst: /usr/share/applications/radeon-forge.desktop
-  - src: ./stage/usr/share/icons/hicolor/scalable/apps/radeon-forge.svg
-    dst: /usr/share/icons/hicolor/scalable/apps/radeon-forge.svg
+  - src: ./stage/usr/share/applications/org.cachyos.RadeonForge.desktop
+    dst: /usr/share/applications/org.cachyos.RadeonForge.desktop
+  - src: ./stage/usr/share/icons/hicolor/scalable/apps/*
+    dst: /usr/share/icons/hicolor/scalable/apps/
+  - src: ./stage/usr/share/icons/hicolor/256x256/apps/*
+    dst: /usr/share/icons/hicolor/256x256/apps/
+  - src: ./stage/usr/share/icons/hicolor/64x64/apps/*
+    dst: /usr/share/icons/hicolor/64x64/apps/
   - src: ./stage/usr/share/polkit-1/actions/org.cachyos.radeonforge.policy
     dst: /usr/share/polkit-1/actions/org.cachyos.radeonforge.policy
   - src: ./stage/usr/share/doc/radeon-forge/*

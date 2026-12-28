@@ -1,4 +1,4 @@
-"""Main GTK4 + Libadwaita window for RadeonForge (AMD Black & Red theme)."""
+"""Main GTK4 + Libadwaita window for RadeonForge (v0.3 - Clean AMD Black & Red UI)."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from gi.repository import Adw, Gdk, GLib, Gtk
 from .. import __app_name__, __version__
 from ..auto_tuner import AutoTuneConfig, AutoTuneReport, AutoTunerEngine
 from ..driver_info import DriverInfo, collect_driver_info
+from ..presets import SafePreset, build_safe_presets
 from ..privileged_client import FanControlSettings, PrivilegedController, TuningSettings
 from ..profiles import (
     delete_profile,
@@ -64,9 +65,10 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         super().__init__(application=app)
         _load_css()
 
-        self.set_title(f"{__app_name__} — AMD GPU Auto-OC Suite")
-        self.set_default_size(1160, 760)
-        self.set_size_request(940, 620)
+        self.set_title("Radeon Forge")
+        self.set_icon_name("org.cachyos.RadeonForge")
+        self.set_default_size(1180, 780)
+        self.set_size_request(960, 640)
 
         self.gpus: List[AmdGpuDevice] = discover_amd_gpus()
         self.gpu: Optional[AmdGpuDevice] = self.gpus[0] if self.gpus else None
@@ -95,7 +97,6 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self._refresh_driver_info_async()
         self._poll_telemetry()
 
-        # Poll telemetry every 1 second
         self._timer_id = GLib.timeout_add(1000, self._poll_telemetry)
         self.connect("close-request", self._on_close_request)
 
@@ -110,56 +111,83 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         root_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         self.set_content(root_box)
 
-        # Headerbar
+        # Compact Window Headerbar
         header = Adw.HeaderBar()
-        title_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        logo = Gtk.Label()
-        logo.set_markup(
-            '<span weight="900" foreground="#ED1C24">RADEON</span>'
-            '<span weight="800" foreground="#FFFFFF">FORGE</span>'
-        )
-        ver = Gtk.Label(label=f"v{__version__} · CachyOS")
-        ver.add_css_class("brand-subtitle")
-        title_box.append(logo)
-        title_box.append(ver)
-        header.set_title_widget(title_box)
-
-        # Header OverDrive badge
-        self.hdr_od_badge = Gtk.Label()
-        if self.gpu and self.gpu.overdrive_enabled:
-            self.hdr_od_badge.set_text("OVERDRIVE UNLOCKED")
-            self.hdr_od_badge.add_css_class("badge-ok")
-        else:
-            self.hdr_od_badge.set_text("OVERDRIVE LOCKED")
-            self.hdr_od_badge.add_css_class("badge-warn")
-        header.pack_end(self.hdr_od_badge)
-
-        # Toast overlay
-        self.toast_overlay = Adw.ToastOverlay()
+        header.set_title_widget(Gtk.Label(label=""))
         root_box.append(header)
+
+        # Branded RADEON FORGE Top Banner (Red RADEON + Black FORGE on crisp metallic plate)
+        banner = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+        banner.add_css_class("rf-banner")
+
+        # RF Icon
+        icon_img = Gtk.Image.new_from_icon_name("org.cachyos.RadeonForge")
+        icon_img.set_pixel_size(38)
+        banner.append(icon_img)
+
+        # RADEON (Red) + FORGE (Black) Wordmark Plate
+        plate = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        plate.add_css_class("rf-wordmark-plate")
+        plate.set_valign(Gtk.Align.CENTER)
+        wordmark = Gtk.Label()
+        wordmark.set_markup(
+            '<span size="17500" weight="900" letter_spacing="1200" foreground="#ED1C24">RADEON</span>'
+            '<span size="17500" weight="900" letter_spacing="1200" foreground="#09090C"> FORGE</span>'
+        )
+        plate.append(wordmark)
+        banner.append(plate)
+
+        # Active GPU summary in banner
+        meta_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=1)
+        meta_box.set_valign(Gtk.Align.CENTER)
+        meta_box.set_hexpand(True)
+        gpu_name = self.gpu.display_name if self.gpu else "No AMD GPU Detected"
+        gpu_lbl = Gtk.Label(label=gpu_name, xalign=0)
+        gpu_lbl.add_css_class("card-title")
+        sub_lbl = Gtk.Label(
+            label=f"v{__version__} · {self.gpu.vram_total_gb:.0f} GB {self.gpu.vram_vendor} VRAM"
+            if self.gpu
+            else f"v{__version__} · Linux",
+            xalign=0,
+        )
+        sub_lbl.add_css_class("muted-label")
+        meta_box.append(gpu_lbl)
+        meta_box.append(sub_lbl)
+        banner.append(meta_box)
+
+        # OverDrive Status Pill
+        od_badge = Gtk.Label()
+        od_badge.set_valign(Gtk.Align.CENTER)
+        if self.gpu and self.gpu.overdrive_enabled:
+            od_badge.set_text("OVERDRIVE READY")
+            od_badge.add_css_class("badge-ok")
+        else:
+            od_badge.set_text("OVERDRIVE LOCKED")
+            od_badge.add_css_class("badge-warn")
+        banner.append(od_badge)
+
+        root_box.append(banner)
+
+        # Main Body with Toast Overlay
+        self.toast_overlay = Adw.ToastOverlay()
         root_box.append(self.toast_overlay)
 
         body = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
         body.set_vexpand(True)
         self.toast_overlay.set_child(body)
 
-        # Left AMD Black & Red Sidebar
-        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        # Left Navigation Sidebar
+        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=5)
         sidebar.add_css_class("rf-sidebar")
-        sidebar.set_size_request(215, -1)
-
-        sec = Gtk.Label(label="PERFORMANCE SUITE", xalign=0)
-        sec.add_css_class("section-title")
-        sec.set_margin_start(8)
-        sec.set_margin_bottom(6)
-        sidebar.append(sec)
+        sidebar.set_size_request(205, -1)
 
         nav_items = [
-            ("dashboard", "Dashboard & Temps"),
+            ("dashboard", "Dashboard"),
+            ("presets", "Preset Profiles"),
             ("tuning", "Manual Tuning"),
             ("fan", "Fan Curve"),
-            ("auto", "Auto Overclock"),
-            ("drivers", "Linux Drivers & Info"),
+            ("auto", "Auto Tune"),
+            ("drivers", "Driver Info"),
         ]
         for key, label in nav_items:
             btn = Gtk.Button(label=label)
@@ -175,32 +203,29 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         spacer.set_vexpand(True)
         sidebar.append(spacer)
 
-        # Sidebar mini live status card
-        mini = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        # Compact Live Telemetry Pill in Sidebar Footer
+        mini = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
         mini.add_css_class("rf-subcard")
-        gpu_lbl = Gtk.Label(
-            label=self.gpu.display_name if self.gpu else "No AMD GPU Found",
-            xalign=0,
-            wrap=True,
-        )
-        gpu_lbl.add_css_class("card-title")
+        ml = Gtk.Label(label="LIVE STATUS", xalign=0)
+        ml.add_css_class("kpi-label")
         self.sidebar_stat_lbl = Gtk.Label(label="Reading sensors...", xalign=0)
-        self.sidebar_stat_lbl.add_css_class("muted-label")
-        mini.append(gpu_lbl)
+        self.sidebar_stat_lbl.add_css_class("mono-val")
+        mini.append(ml)
         mini.append(self.sidebar_stat_lbl)
         sidebar.append(mini)
 
         body.append(sidebar)
 
-        # Main Stack
+        # Main Content Stack
         self.stack = Gtk.Stack()
         self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(140)
+        self.stack.set_transition_duration(130)
         self.stack.set_hexpand(True)
         self.stack.set_vexpand(True)
         body.append(self.stack)
 
         self.stack.add_named(self._build_dashboard_page(), "dashboard")
+        self.stack.add_named(self._build_presets_page(), "presets")
         self.stack.add_named(self._build_tuning_page(), "tuning")
         self.stack.add_named(self._build_fan_page(), "fan")
         self.stack.add_named(self._build_auto_page(), "auto")
@@ -228,61 +253,49 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
     def _build_dashboard_page(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(20)
-        box.set_margin_end(20)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(22)
+        box.set_margin_end(22)
         scroll.set_child(box)
 
-        # Hero GPU Banner
-        hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        hero.add_css_class("rf-card-hero")
+        # Live GPU Metrics Card
+        kpi_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        kpi_card.add_css_class("rf-card")
 
-        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        left_info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        title = Gtk.Label(
-            label=self.gpu.display_name if self.gpu else "No AMD Radeon GPU Detected",
-            xalign=0,
-        )
-        title.set_markup(
-            f'<span size="16000" weight="800" foreground="#FFFFFF">'
-            f'{GLib.markup_escape_text(self.gpu.display_name if self.gpu else "No AMD GPU Detected")}'
-            f"</span>"
-        )
-        sub_txt = (
-            f"PCI {self.gpu.pci_slot} · {self.gpu.vram_total_gb:.0f} GB {self.gpu.vram_vendor} VRAM · "
-            f"VBIOS {self.gpu.vbios_version} · ppfeaturemask {self.gpu.ppfeaturemask}"
-            if self.gpu
-            else "Check that the amdgpu kernel module is loaded."
-        )
-        sub = Gtk.Label(label=sub_txt, xalign=0)
-        sub.add_css_class("muted-label")
-        left_info.append(title)
-        left_info.append(sub)
-        left_info.set_hexpand(True)
-        top_row.append(left_info)
+        top_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        sec = Gtk.Label(label="GPU TELEMETRY", xalign=0)
+        sec.add_css_class("section-title")
+        sec.set_hexpand(True)
 
-        quick_auto = Gtk.Button(label="Launch Auto-OC")
-        quick_auto.add_css_class("btn-amd-primary")
-        quick_auto.connect("clicked", lambda *_: self._select_page("auto"))
-        top_row.append(quick_auto)
-        hero.append(top_row)
+        btn_presets = Gtk.Button(label="Safe Presets")
+        btn_presets.add_css_class("btn-amd-secondary")
+        btn_presets.connect("clicked", lambda *_: self._select_page("presets"))
 
-        # 6 Live KPI tiles
+        btn_auto = Gtk.Button(label="Auto Tune")
+        btn_auto.add_css_class("btn-amd-primary")
+        btn_auto.connect("clicked", lambda *_: self._select_page("auto"))
+
+        top_row.append(sec)
+        top_row.append(btn_presets)
+        top_row.append(btn_auto)
+        kpi_card.append(top_row)
+
         kpi_grid = Gtk.Grid(column_spacing=10, row_spacing=10)
         kpi_grid.set_column_homogeneous(True)
         self.kpi_labels: Dict[str, Gtk.Label] = {}
-        kpi_defs = [
-            ("sclk", "CORE CLOCK"),
-            ("mclk", "VRAM CLOCK"),
-            ("vddgfx", "CORE VOLTAGE"),
-            ("power", "GPU POWER (PPT)"),
-            ("util", "GPU LOAD"),
-            ("fan", "FAN / VRAM USED"),
-        ]
-        for idx, (k, lbl) in enumerate(kpi_defs):
-            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        for idx, (k, lbl) in enumerate(
+            [
+                ("sclk", "CORE CLOCK"),
+                ("mclk", "MEMORY CLOCK"),
+                ("vddgfx", "VOLTAGE"),
+                ("power", "POWER DRAW"),
+                ("util", "GPU LOAD"),
+                ("fan", "FAN & VRAM"),
+            ]
+        ):
+            tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
             tile.add_css_class("rf-subcard")
             kl = Gtk.Label(label=lbl, xalign=0)
             kl.add_css_class("kpi-label")
@@ -292,26 +305,26 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             tile.append(kv)
             kpi_grid.attach(tile, idx % 3, idx // 3, 1, 1)
             self.kpi_labels[k] = kv
-        hero.append(kpi_grid)
-        box.append(hero)
+        kpi_card.append(kpi_grid)
+        box.append(kpi_card)
 
-        # Live Rolling Temperature Chart
+        # Rolling Temperature Chart
         chart_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         chart_card.add_css_class("rf-card")
-        ch_lbl = Gtk.Label(label="LIVE THERMAL TELEMETRY (60s)", xalign=0)
+        ch_lbl = Gtk.Label(label="TEMPERATURE HISTORY (60s)", xalign=0)
         ch_lbl.add_css_class("section-title")
         chart_card.append(ch_lbl)
         self.thermal_chart = LiveThermalChart(max_points=60)
         chart_card.append(self.thermal_chart)
         box.append(chart_card)
 
-        # 3-Column Thermal Cards: GPU | CPU | Motherboard & System
-        temp_grid = Gtk.Grid(column_spacing=12, row_spacing=12)
+        # 3-Column Temperatures: GPU | CPU | Motherboard
+        temp_grid = Gtk.Grid(column_spacing=14, row_spacing=14)
         temp_grid.set_column_homogeneous(True)
 
-        self.gpu_temp_box = self._make_thermal_card("GPU TEMPERATURES", "AMD Radeon Sensors")
-        self.cpu_temp_box = self._make_thermal_card("CPU TEMPERATURES", "Detecting CPU...")
-        self.mb_temp_box = self._make_thermal_card("MOTHERBOARD & SYSTEM", "Detecting Board...")
+        self.gpu_temp_box = self._make_thermal_card("GPU TEMPS", "Radeon Sensors")
+        self.cpu_temp_box = self._make_thermal_card("CPU TEMPS", "Detecting CPU...")
+        self.mb_temp_box = self._make_thermal_card("MOTHERBOARD", "Detecting Board...")
 
         temp_grid.attach(self.gpu_temp_box["card"], 0, 0, 1, 1)
         temp_grid.attach(self.cpu_temp_box["card"], 1, 0, 1, 1)
@@ -341,12 +354,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
     def _populate_thermal_rows(
         self, container: Gtk.Box, readings: List[TempReading]
     ) -> None:
-        child = container.get_first_child()
-        while child is not None:
-            nxt = child.get_next_sibling()
-            container.remove(child)
-            child = nxt
-
+        self._clear_box(container)
         if not readings:
             empty = Gtk.Label(label="No sensors reported", xalign=0)
             empty.add_css_class("muted-label")
@@ -358,10 +366,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             lbl = Gtk.Label(label=r.label, xalign=0, ellipsize=3)
             lbl.set_hexpand(True)
-            val_txt = f"{r.temp_c:.1f} °C"
-            if r.crit_c:
-                val_txt += f"  (crit {r.crit_c:.0f}°)"
-            val = Gtk.Label(label=val_txt, xalign=1)
+            val = Gtk.Label(label=f"{r.temp_c:.1f} °C", xalign=1)
             val.add_css_class("mono-val")
             top.append(lbl)
             top.append(val)
@@ -374,58 +379,226 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             row.append(bar)
             container.append(row)
 
-    # ------------------------------------------------------- Page 2: Manual Tuning
+    # ------------------------------------------------------- Page 2: Preset Profiles
+    def _build_presets_page(self) -> Gtk.Widget:
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(22)
+        box.set_margin_end(22)
+        scroll.set_child(box)
+
+        # Clean Page Header
+        hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hdr_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        hdr_left.set_hexpand(True)
+        title = Gtk.Label(label="Safe One-Click Preset Profiles", xalign=0)
+        title.add_css_class("page-title")
+        sub = Gtk.Label(
+            label="Tested daily-stable combinations of Voltage Offset, Power Limit, and Core Clock Offset scaled to your GPU.",
+            xalign=0,
+            wrap=True,
+        )
+        sub.add_css_class("muted-label")
+        hdr_left.append(title)
+        hdr_left.append(sub)
+
+        dry_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        dry_box.set_valign(Gtk.Align.CENTER)
+        self.presets_dry_switch = Gtk.Switch()
+        dlbl = Gtk.Label(label="Dry-Run")
+        dlbl.add_css_class("muted-label")
+        dry_box.append(self.presets_dry_switch)
+        dry_box.append(dlbl)
+
+        hdr_row.append(hdr_left)
+        hdr_row.append(dry_box)
+        box.append(hdr_row)
+
+        # 2x2 Grid of Safe Presets
+        grid = Gtk.Grid(column_spacing=14, row_spacing=14)
+        grid.set_column_homogeneous(True)
+
+        if self.gpu:
+            telem = read_gpu_telemetry(self.gpu)
+            presets = build_safe_presets(self.gpu, self.od_state, telem)
+        else:
+            presets = []
+
+        for idx, preset in enumerate(presets):
+            card = self._make_preset_card(preset)
+            grid.attach(card, idx % 2, idx // 2, 1, 1)
+
+        box.append(grid)
+
+        note = Gtk.Label(
+            label="Tip: Every card's silicon is slightly different. All presets stay within conservative daily limits (-40 to -50 mV). Use Auto Tune for fine -5 mV per-chip tuning.",
+            xalign=0,
+            wrap=True,
+        )
+        note.add_css_class("muted-label")
+        box.append(note)
+
+        return scroll
+
+    def _make_preset_card(self, preset: SafePreset) -> Gtk.Widget:
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        card.add_css_class("rf-preset-card")
+        if preset.key == "efficiency":
+            card.add_css_class("featured")
+
+        # Title + Badge
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        t_lbl = Gtk.Label(label=preset.title, xalign=0)
+        t_lbl.set_markup(f'<span size="14500" weight="800" foreground="#FFFFFF">{preset.title}</span>')
+        t_lbl.set_hexpand(True)
+
+        badge = Gtk.Label(label=preset.badge)
+        if preset.key == "efficiency":
+            badge.add_css_class("badge-red")
+        elif preset.key == "oc":
+            badge.add_css_class("badge-warn")
+        elif preset.key == "low_power":
+            badge.add_css_class("badge-ok")
+        else:
+            badge.add_css_class("badge-neutral")
+        top.append(t_lbl)
+        top.append(badge)
+        card.append(top)
+
+        tag = Gtk.Label(label=preset.tagline, xalign=0, wrap=True)
+        tag.add_css_class("card-title")
+        desc = Gtk.Label(label=preset.description, xalign=0, wrap=True)
+        desc.add_css_class("muted-label")
+        card.append(tag)
+        card.append(desc)
+
+        # 3-Column Metrics Strip (Voltage | Power Limit | Core Offset)
+        m_grid = Gtk.Grid(column_spacing=8)
+        m_grid.set_column_homogeneous(True)
+        metrics = [
+            ("VOLTAGE", f"{preset.voltage_mv:+d} mV"),
+            ("POWER LIMIT", f"{preset.power_pct:+d}% ({preset.power_watts:.0f} W)"),
+            ("CORE OFFSET", f"{preset.core_offset_mhz:+d} MHz"),
+        ]
+        for col, (mlbl, mval) in enumerate(metrics):
+            pill = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            pill.add_css_class("rf-metric-pill")
+            l1 = Gtk.Label(label=mlbl, xalign=0)
+            l1.add_css_class("kpi-label")
+            l2 = Gtk.Label(label=mval, xalign=0)
+            l2.add_css_class("mono-val")
+            pill.append(l1)
+            pill.append(l2)
+            m_grid.attach(pill, col, 0, 1, 1)
+        card.append(m_grid)
+
+        impact = Gtk.Label(label=preset.expected_impact, xalign=0, wrap=True)
+        impact.add_css_class("muted-label")
+        card.append(impact)
+
+        spacer = Gtk.Box()
+        spacer.set_vexpand(True)
+        card.append(spacer)
+
+        # Action Buttons
+        btns = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        btn_apply = Gtk.Button(label="Reset to Stock" if preset.key == "stock" else "Apply Preset")
+        btn_apply.add_css_class("btn-amd-secondary" if preset.key == "stock" else "btn-amd-primary")
+        btn_apply.set_hexpand(True)
+        btn_apply.connect("clicked", self._on_apply_safe_preset, preset)
+
+        btn_edit = Gtk.Button(label="Customize")
+        btn_edit.add_css_class("btn-amd-secondary")
+        btn_edit.connect("clicked", self._on_customize_preset, preset)
+
+        btns.append(btn_apply)
+        btns.append(btn_edit)
+        card.append(btns)
+
+        return card
+
+    def _on_apply_safe_preset(self, _btn: Gtk.Button, preset: SafePreset) -> None:
+        if not self.gpu:
+            return
+        dry = self.presets_dry_switch.get_active()
+
+        def worker() -> None:
+            if preset.key == "stock":
+                res = self.controller.reset(self.gpu.card_name, dry_run=dry)
+            else:
+                res = self.controller.apply(preset.settings, dry_run=dry)
+
+            def done() -> bool:
+                if res.ok:
+                    self._show_toast(f"{preset.title} applied: " + ", ".join(res.applied))
+                    if not dry:
+                        self._sync_tuning_controls_from_hardware()
+                else:
+                    self._show_toast(f"Failed to apply {preset.title}: {res.error}", timeout=5)
+                return False
+
+            GLib.idle_add(done)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_customize_preset(self, _btn: Gtk.Button, preset: SafePreset) -> None:
+        self._load_settings_into_sliders(preset.settings)
+        self._select_page("tuning")
+        self._show_toast(f"Loaded '{preset.title}' into Manual Tuning. Adjust and click Apply.")
+
+    # ------------------------------------------------------- Page 3: Manual Tuning
     def _build_tuning_page(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(20)
-        box.set_margin_end(20)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(22)
+        box.set_margin_end(22)
         scroll.set_child(box)
 
-        # Warning if OverDrive disabled or conflicting daemon detected
         self.tuning_warn_banner = Gtk.Label(xalign=0, wrap=True)
         self.tuning_warn_banner.add_css_class("red-banner")
         self.tuning_warn_banner.set_visible(False)
         box.append(self.tuning_warn_banner)
 
-        # Profile Bar
+        # Saved User Profiles Bar
         prof_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         prof_card.add_css_class("rf-card")
-        plbl = Gtk.Label(label="PROFILES", xalign=0)
+        plbl = Gtk.Label(label="SAVED PROFILES", xalign=0)
         plbl.add_css_class("section-title")
         self.profile_dropdown = Gtk.DropDown.new_from_strings(["(No saved profiles)"])
         self.profile_dropdown.set_hexpand(True)
-        btn_load_prof = Gtk.Button(label="Load")
-        btn_load_prof.add_css_class("btn-amd-secondary")
-        btn_load_prof.connect("clicked", self._on_load_profile)
-        btn_del_prof = Gtk.Button(label="Delete")
-        btn_del_prof.add_css_class("btn-amd-secondary")
-        btn_del_prof.connect("clicked", self._on_delete_profile)
-        btn_save_prof = Gtk.Button(label="Save Current...")
-        btn_save_prof.add_css_class("btn-amd-secondary")
-        btn_save_prof.connect("clicked", self._on_save_profile_dialog)
-        btn_systemd = Gtk.Button(label="Boot Service")
-        btn_systemd.add_css_class("btn-amd-secondary")
-        btn_systemd.set_tooltip_text("Generate CachyOS systemd service to apply on boot")
-        btn_systemd.connect("clicked", self._on_export_systemd)
+        btn_load = Gtk.Button(label="Load")
+        btn_load.add_css_class("btn-amd-secondary")
+        btn_load.connect("clicked", self._on_load_profile)
+        btn_del = Gtk.Button(label="Delete")
+        btn_del.add_css_class("btn-amd-secondary")
+        btn_del.connect("clicked", self._on_delete_profile)
+        btn_save = Gtk.Button(label="Save")
+        btn_save.add_css_class("btn-amd-secondary")
+        btn_save.connect("clicked", self._on_save_profile_dialog)
+        btn_boot = Gtk.Button(label="Apply on Boot")
+        btn_boot.add_css_class("btn-amd-secondary")
+        btn_boot.set_tooltip_text("Generate a CachyOS systemd service to apply these settings at boot")
+        btn_boot.connect("clicked", self._on_export_systemd)
 
-        for w in (plbl, self.profile_dropdown, btn_load_prof, btn_del_prof, btn_save_prof, btn_systemd):
+        for w in (plbl, self.profile_dropdown, btn_load, btn_del, btn_save, btn_boot):
             prof_card.append(w)
         box.append(prof_card)
 
-        # Core Overclock & Undervolt Card
+        # Core & Voltage Card
         core_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         core_card.add_css_class("rf-card")
-        core_sec = Gtk.Label(label="GPU CORE OVERCLOCK & UNDERVOLT", xalign=0)
+        core_sec = Gtk.Label(label="CORE CLOCK & VOLTAGE", xalign=0)
         core_sec.add_css_class("section-title")
         core_card.append(core_sec)
 
-        # SCLK Offset / Max slider
         sclk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        self.sclk_title_lbl = Gtk.Label(label="Core Clock Offset (SCLK_OFFSET)", xalign=0)
+        self.sclk_title_lbl = Gtk.Label(label="Core Clock Offset", xalign=0)
         self.sclk_title_lbl.add_css_class("card-title")
         self.sclk_title_lbl.set_hexpand(True)
         self.sclk_val_lbl = Gtk.Label(label="0 MHz", xalign=1)
@@ -438,9 +611,8 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         core_card.append(sclk_row)
         core_card.append(self.sclk_scale)
 
-        # Voltage Offset (Undervolt) slider
         uv_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        uv_title = Gtk.Label(label="Voltage Offset / Undervolt (VDDGFX_OFFSET)", xalign=0)
+        uv_title = Gtk.Label(label="Voltage Offset (Undervolt)", xalign=0)
         uv_title.add_css_class("card-title")
         uv_title.set_hexpand(True)
         self.uv_val_lbl = Gtk.Label(label="0 mV", xalign=1)
@@ -451,9 +623,8 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.uv_scale.set_draw_value(False)
         self.uv_scale.connect("value-changed", self._on_slider_changed)
         uv_hint = Gtk.Label(
-            label="Negative mV lowers voltage curve -> reduces heat & power while boosting higher (typical sweet spot on RDNA 4: -40 to -85 mV).",
+            label="Recommended daily range: -30 mV to -70 mV.",
             xalign=0,
-            wrap=True,
         )
         uv_hint.add_css_class("muted-label")
         core_card.append(uv_row)
@@ -461,15 +632,15 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         core_card.append(uv_hint)
         box.append(core_card)
 
-        # Memory Tuning Card (Frequency + Normal / Fast Memory Timing toggle)
+        # Memory Card
         mem_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         mem_card.add_css_class("rf-card")
-        mem_sec = Gtk.Label(label="VRAM FREQUENCY & MEMORY TIMING", xalign=0)
+        mem_sec = Gtk.Label(label="MEMORY TUNING", xalign=0)
         mem_sec.add_css_class("section-title")
         mem_card.append(mem_sec)
 
         mclk_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        mclk_title = Gtk.Label(label="Max Memory Frequency (OD_MCLK)", xalign=0)
+        mclk_title = Gtk.Label(label="Memory Frequency", xalign=0)
         mclk_title.add_css_class("card-title")
         mclk_title.set_hexpand(True)
         self.mclk_val_lbl = Gtk.Label(label="1259 MHz", xalign=1)
@@ -482,10 +653,9 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         mem_card.append(mclk_row)
         mem_card.append(self.mclk_scale)
 
-        # Adrenalin-style Normal vs Fast Memory Timing Toggle
         timing_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         timing_left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-        t_lbl = Gtk.Label(label="Memory Timing Mode (Adrenalin Style)", xalign=0)
+        t_lbl = Gtk.Label(label="Memory Timing", xalign=0)
         t_lbl.add_css_class("card-title")
         self.timing_status_lbl = Gtk.Label(xalign=0, wrap=True)
         self.timing_status_lbl.add_css_class("muted-label")
@@ -495,7 +665,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         seg_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
         seg_box.add_css_class("seg-box")
-        self.btn_timing_normal = Gtk.ToggleButton(label="Default (Normal)")
+        self.btn_timing_normal = Gtk.ToggleButton(label="Normal")
         self.btn_timing_normal.add_css_class("seg-btn")
         self.btn_timing_normal.set_active(True)
         self.btn_timing_fast = Gtk.ToggleButton(label="Fast Timing")
@@ -513,15 +683,15 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         mem_card.append(self.timing_kernel_banner)
         box.append(mem_card)
 
-        # Power Limit & DPM Power Profile Card
+        # Power Card
         pwr_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         pwr_card.add_css_class("rf-card")
-        pwr_sec = Gtk.Label(label="POWER LIMIT & DPM PROFILE", xalign=0)
+        pwr_sec = Gtk.Label(label="POWER LIMIT & PROFILE", xalign=0)
         pwr_sec.add_css_class("section-title")
         pwr_card.append(pwr_sec)
 
         pwr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        pwr_title = Gtk.Label(label="Total Board Power Limit (PPT Cap)", xalign=0)
+        pwr_title = Gtk.Label(label="Power Limit", xalign=0)
         pwr_title.add_css_class("card-title")
         pwr_title.set_hexpand(True)
         self.pwr_val_lbl = Gtk.Label(label="304 W (0%)", xalign=1)
@@ -534,9 +704,8 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         pwr_card.append(pwr_row)
         pwr_card.append(self.pwr_scale)
 
-        # Power Profile Dropdown
         dpm_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        dpm_lbl = Gtk.Label(label="AMDGPU Power Profile Mode (pp_power_profile_mode)", xalign=0)
+        dpm_lbl = Gtk.Label(label="Power Profile", xalign=0)
         dpm_lbl.add_css_class("card-title")
         dpm_lbl.set_hexpand(True)
         profile_names = [f"{idx}: {name}" for idx, name in self.power_profiles.available] or [
@@ -548,24 +717,24 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         pwr_card.append(dpm_row)
         box.append(pwr_card)
 
-        # Apply / Reset Action Bar
+        # Action Bar
         act_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.manual_dry_run_switch = Gtk.Switch()
-        dry_lbl = Gtk.Label(label="Dry-Run (Simulate)")
+        dry_lbl = Gtk.Label(label="Dry-Run")
         dry_lbl.add_css_class("muted-label")
 
         sp = Gtk.Box()
         sp.set_hexpand(True)
 
-        btn_reload = Gtk.Button(label="Read Current HW")
+        btn_reload = Gtk.Button(label="Refresh")
         btn_reload.add_css_class("btn-amd-secondary")
         btn_reload.connect("clicked", lambda *_: self._sync_tuning_controls_from_hardware())
 
-        btn_reset = Gtk.Button(label="Reset to Stock")
+        btn_reset = Gtk.Button(label="Reset Stock")
         btn_reset.add_css_class("btn-amd-danger")
         btn_reset.connect("clicked", self._on_reset_stock)
 
-        btn_apply = Gtk.Button(label="Apply Tuning")
+        btn_apply = Gtk.Button(label="Apply Changes")
         btn_apply.add_css_class("btn-amd-primary")
         btn_apply.connect("clicked", self._on_apply_manual)
 
@@ -576,47 +745,48 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self._refresh_profile_dropdown()
         return scroll
 
-    # ------------------------------------------------------- Page 2.5: Fan Curve
+    # ------------------------------------------------------- Page 4: Fan Curve
     def _build_fan_page(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(20)
-        box.set_margin_end(20)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(22)
+        box.set_margin_end(22)
         scroll.set_child(box)
 
-        # Header Card
-        hero = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        hero.add_css_class("rf-card-hero")
-        hleft = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
-        hleft.set_hexpand(True)
-        htitle = Gtk.Label(label="CUSTOM GPU FAN CURVE & ACOUSTICS", xalign=0)
-        htitle.add_css_class("section-title")
+        # Header
+        top_hdr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        hl = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        hl.set_hexpand(True)
+        ht = Gtk.Label(label="Fan Curve & Acoustics", xalign=0)
+        ht.add_css_class("page-title")
         self.fan_mode_status_lbl = Gtk.Label(
-            label="Drag any of the 5 crimson points below or pick a preset, then click Apply Fan Curve.",
+            label="Drag any point on the graph or pick a preset, then apply.",
             xalign=0,
             wrap=True,
         )
         self.fan_mode_status_lbl.add_css_class("muted-label")
-        hleft.append(htitle)
-        hleft.append(self.fan_mode_status_lbl)
+        hl.append(ht)
+        hl.append(self.fan_mode_status_lbl)
 
-        self.fan_live_lbl = Gtk.Label(label="0 RPM · 0% PWM · Junc --°C", xalign=1)
+        self.fan_live_lbl = Gtk.Label(label="0 RPM · 0% · --°C", xalign=1)
         self.fan_live_lbl.add_css_class("mono-val")
-        hero.append(hleft)
-        hero.append(self.fan_live_lbl)
-        box.append(hero)
+        self.fan_live_lbl.set_valign(Gtk.Align.CENTER)
+        top_hdr.append(hl)
+        top_hdr.append(self.fan_live_lbl)
+        box.append(top_hdr)
 
-        # Interactive Cairo Curve Card
-        curve_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        # Interactive Curve Card
+        curve_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         curve_card.add_css_class("rf-card")
 
         top_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-        clbl = Gtk.Label(label="HOTSPOT TEMPERATURE vs. FAN SPEED CURVE", xalign=0)
+        clbl = Gtk.Label(label="TEMPERATURE vs. FAN SPEED", xalign=0)
         clbl.add_css_class("section-title")
         clbl.set_hexpand(True)
+        top_bar.append(clbl)
 
         for pname, pts in (
             ("Quiet", [(35, 20), (55, 30), (70, 45), (82, 65), (95, 85)]),
@@ -627,13 +797,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             pb.add_css_class("btn-amd-secondary")
             pb.connect("clicked", self._on_fan_preset_clicked, pts)
             top_bar.append(pb)
-        top_bar.prepend(clbl)
         curve_card.append(top_bar)
 
         self.fan_canvas = FanCurveCanvas(on_points_changed=self._on_fan_canvas_dragged)
         curve_card.append(self.fan_canvas)
 
-        # 5-Point Numeric Spinners Row
+        # 5-Point Spinners
         pts_grid = Gtk.Grid(column_spacing=10, row_spacing=6)
         pts_grid.set_column_homogeneous(True)
         self.fan_temp_spins: List[Gtk.SpinButton] = []
@@ -645,7 +814,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             pl.add_css_class("kpi-label")
 
             t_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            t_lbl = Gtk.Label(label="°C:", xalign=0)
+            t_lbl = Gtk.Label(label="°C", xalign=0)
             t_lbl.add_css_class("muted-label")
             t_spin = Gtk.SpinButton.new_with_range(25, 100, 1)
             t_spin.set_hexpand(True)
@@ -654,7 +823,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             t_row.append(t_spin)
 
             s_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
-            s_lbl = Gtk.Label(label="%:", xalign=0)
+            s_lbl = Gtk.Label(label="%", xalign=0)
             s_lbl.add_css_class("muted-label")
             s_spin = Gtk.SpinButton.new_with_range(15, 100, 1)
             s_spin.set_hexpand(True)
@@ -671,15 +840,15 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         curve_card.append(pts_grid)
         box.append(curve_card)
 
-        # Hardware Fan Settings Card (Zero RPM, Stop Temp, Min PWM, Acoustic Limit)
+        # Hardware Options Card
         hw_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         hw_card.add_css_class("rf-card")
-        hw_sec = Gtk.Label(label="HARDWARE FAN FEATURES (RDNA 3 / RDNA 4)", xalign=0)
+        hw_sec = Gtk.Label(label="FAN OPTIONS", xalign=0)
         hw_sec.add_css_class("section-title")
         hw_card.append(hw_sec)
 
         z_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        zl = Gtk.Label(label="Zero RPM Mode (Stop fans when cool/idle)", xalign=0)
+        zl = Gtk.Label(label="Zero RPM Mode", xalign=0)
         zl.add_css_class("card-title")
         zl.set_hexpand(True)
         self.sw_zero_rpm = Gtk.Switch()
@@ -692,11 +861,11 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.spin_min_pwm = Gtk.SpinButton.new_with_range(15, 100, 1)
         self.spin_acoustic_limit = Gtk.SpinButton.new_with_range(500, 5000, 50)
 
-        opt_grid.attach(Gtk.Label(label="Zero RPM Stop Temp (°C):", xalign=0), 0, 0, 1, 1)
+        opt_grid.attach(Gtk.Label(label="Zero RPM Stop (°C)", xalign=0), 0, 0, 1, 1)
         opt_grid.attach(self.spin_zero_rpm_temp, 1, 0, 1, 1)
-        opt_grid.attach(Gtk.Label(label="Minimum Fan PWM (%):", xalign=0), 2, 0, 1, 1)
+        opt_grid.attach(Gtk.Label(label="Min Speed (%)", xalign=0), 2, 0, 1, 1)
         opt_grid.attach(self.spin_min_pwm, 3, 0, 1, 1)
-        opt_grid.attach(Gtk.Label(label="Acoustic Max Limit (RPM):", xalign=0), 4, 0, 1, 1)
+        opt_grid.attach(Gtk.Label(label="Max Acoustic (RPM)", xalign=0), 4, 0, 1, 1)
         opt_grid.attach(self.spin_acoustic_limit, 5, 0, 1, 1)
         hw_card.append(opt_grid)
         box.append(hw_card)
@@ -704,16 +873,16 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         # Action Bar
         f_act = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         self.fan_dry_run_switch = Gtk.Switch()
-        fdry_lbl = Gtk.Label(label="Dry-Run (Simulate)")
+        fdry_lbl = Gtk.Label(label="Dry-Run")
         fdry_lbl.add_css_class("muted-label")
         fsp = Gtk.Box()
         fsp.set_hexpand(True)
 
-        btn_fan_read = Gtk.Button(label="Read Current HW")
+        btn_fan_read = Gtk.Button(label="Refresh")
         btn_fan_read.add_css_class("btn-amd-secondary")
         btn_fan_read.connect("clicked", lambda *_: self._sync_fan_controls_from_hardware())
 
-        btn_fan_reset = Gtk.Button(label="Reset to VBIOS Auto")
+        btn_fan_reset = Gtk.Button(label="Reset Auto")
         btn_fan_reset.add_css_class("btn-amd-danger")
         btn_fan_reset.connect("clicked", self._on_reset_fan)
 
@@ -727,44 +896,37 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         return scroll
 
-    # ------------------------------------------------------- Page 3: Auto Overclock
+    # ------------------------------------------------------- Page 5: Auto Tune
     def _build_auto_page(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(20)
-        box.set_margin_end(20)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(22)
+        box.set_margin_end(22)
         scroll.set_child(box)
 
-        # Header intro
-        intro = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        intro.add_css_class("rf-card-hero")
-        ititle = Gtk.Label(label="AUTOMATED AMD GPU OVERCLOCK & UNDERVOLT ENGINE", xalign=0)
-        ititle.add_css_class("section-title")
-        idesc = Gtk.Label(
-            label=(
-                "Stepped hardware tuner using RadeonForge's headless EGL/GLES 3.1 compute & VRAM "
-                "integrity benchmarker. Automatically monitors Junction/VRAM thermals, verifies "
-                "bit-exact VRAM checksums, catches GDDR6 ECC slowdown, backs off for daily stability, "
-                "and rolls back instantly on any failure."
-            ),
+        # Clean Header
+        hdr = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3)
+        ht = Gtk.Label(label="Automated GPU Tuning", xalign=0)
+        ht.add_css_class("page-title")
+        hs = Gtk.Label(
+            label="Stepped stability tuner with -5 mV undervolt increments (capped at -70 mV), live crash detection, and automatic rollback.",
             xalign=0,
             wrap=True,
         )
-        idesc.add_css_class("muted-label")
-        intro.append(ititle)
-        intro.append(idesc)
-        box.append(intro)
+        hs.add_css_class("muted-label")
+        hdr.append(ht)
+        hdr.append(hs)
+        box.append(hdr)
 
-        # Mode & Preset Configuration Card
-        cfg_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        # Configuration Card
+        cfg_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
         cfg_card.add_css_class("rf-card")
 
-        # Mode segmented buttons
         m_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        ml = Gtk.Label(label="Auto-Tune Mode", xalign=0)
+        ml = Gtk.Label(label="Mode", xalign=0)
         ml.add_css_class("card-title")
         ml.set_hexpand(True)
         m_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -772,11 +934,11 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.auto_mode_btns: Dict[str, Gtk.ToggleButton] = {}
         first_m = None
         for key, label in (
-            ("full", "Full Auto Tune"),
-            ("efficiency_uv", "Efficiency UV (Low Power)"),
-            ("undervolt", "Auto Undervolt"),
-            ("core_oc", "Auto Core OC"),
-            ("vram_oc", "Auto VRAM OC"),
+            ("efficiency_uv", "Efficiency UV"),
+            ("undervolt", "Undervolt"),
+            ("full", "Full Tune"),
+            ("core_oc", "Core OC"),
+            ("vram_oc", "VRAM OC"),
         ):
             tb = Gtk.ToggleButton(label=label)
             tb.add_css_class("seg-btn")
@@ -792,17 +954,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         m_row.append(m_seg)
         cfg_card.append(m_row)
 
-        self.auto_mode_desc_lbl = Gtk.Label(
-            label="Full Auto Tune: Raises power headroom, finds stable undervolt, boosts Core Offset & VRAM with ECC/crash checks.",
-            xalign=0,
-            wrap=True,
-        )
+        self.auto_mode_desc_lbl = Gtk.Label(xalign=0, wrap=True)
         self.auto_mode_desc_lbl.add_css_class("muted-label")
         cfg_card.append(self.auto_mode_desc_lbl)
 
-        # Preset aggressiveness segmented buttons
         p_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
-        pl = Gtk.Label(label="Tuning Aggressiveness", xalign=0)
+        pl = Gtk.Label(label="Limit Profile", xalign=0)
         pl.add_css_class("card-title")
         pl.set_hexpand(True)
         p_seg = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -810,9 +967,9 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.auto_preset_btns: Dict[str, Gtk.ToggleButton] = {}
         first_p = None
         for key, label in (
-            ("conservative", "Conservative"),
-            ("balanced", "Balanced"),
-            ("aggressive", "Aggressive"),
+            ("conservative", "Conservative (-40mV)"),
+            ("balanced", "Balanced (-55mV)"),
+            ("aggressive", "Max Safe (-70mV)"),
         ):
             tb = Gtk.ToggleButton(label=label)
             tb.add_css_class("seg-btn")
@@ -828,39 +985,36 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         p_row.append(p_seg)
         cfg_card.append(p_row)
 
-        # Safety Guardrails Grid
-        g_grid = Gtk.Grid(column_spacing=18, row_spacing=10)
+        # Safety Parameters
+        g_grid = Gtk.Grid(column_spacing=16, row_spacing=10)
         self.spin_step_sec = Gtk.SpinButton.new_with_range(2, 30, 1)
         self.spin_step_sec.set_value(5)
-        self.spin_max_junc = Gtk.SpinButton.new_with_range(70, 108, 1)
+        self.spin_max_junc = Gtk.SpinButton.new_with_range(70, 105, 1)
         self.spin_max_junc.set_value(95)
         self.spin_max_mem = Gtk.SpinButton.new_with_range(70, 105, 1)
         self.spin_max_mem.set_value(96)
         self.spin_perf_tol = Gtk.SpinButton.new_with_range(0.5, 10.0, 0.5)
         self.spin_perf_tol.set_digits(1)
         self.spin_perf_tol.set_value(1.5)
-        self.spin_perf_tol.set_tooltip_text(
-            "For Efficiency UV: how close to stock performance to stay while cutting Power Limit (e.g. 1.5% = keep >= 98.5% stock perf)."
-        )
 
-        g_grid.attach(Gtk.Label(label="Stress Pass Duration (sec):", xalign=0), 0, 0, 1, 1)
+        g_grid.attach(Gtk.Label(label="Pass Duration (s)", xalign=0), 0, 0, 1, 1)
         g_grid.attach(self.spin_step_sec, 1, 0, 1, 1)
-        g_grid.attach(Gtk.Label(label="Max Junction Abort (°C):", xalign=0), 2, 0, 1, 1)
+        g_grid.attach(Gtk.Label(label="Max Hotspot (°C)", xalign=0), 2, 0, 1, 1)
         g_grid.attach(self.spin_max_junc, 3, 0, 1, 1)
-        g_grid.attach(Gtk.Label(label="Max VRAM Abort (°C):", xalign=0), 4, 0, 1, 1)
+        g_grid.attach(Gtk.Label(label="Max VRAM (°C)", xalign=0), 4, 0, 1, 1)
         g_grid.attach(self.spin_max_mem, 5, 0, 1, 1)
-        g_grid.attach(Gtk.Label(label="Efficiency UV Stock Tolerance (%):", xalign=0), 0, 1, 2, 1)
+        g_grid.attach(Gtk.Label(label="Stock Perf Tolerance (%)", xalign=0), 0, 1, 2, 1)
         g_grid.attach(self.spin_perf_tol, 2, 1, 1, 1)
 
         self.sw_backoff = Gtk.Switch(active=True)
         self.sw_power_bump = Gtk.Switch(active=True)
         self.sw_auto_dry = Gtk.Switch(active=False)
 
-        sw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=18)
+        sw_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
         for sw, txt in (
-            (self.sw_backoff, "Daily-Stability Backoff"),
-            (self.sw_power_bump, "Raise Power Limit Headroom"),
-            (self.sw_auto_dry, "Dry-Run (Simulate Only)"),
+            (self.sw_backoff, "Safety Backoff (+10 mV)"),
+            (self.sw_power_bump, "Boost Power Limit (OC)"),
+            (self.sw_auto_dry, "Dry-Run"),
         ):
             item = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             item.append(sw)
@@ -872,18 +1026,17 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         cfg_card.append(g_grid)
         cfg_card.append(sw_row)
 
-        # Control buttons
         ctrl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        self.btn_start_auto = Gtk.Button(label="Start Auto-Tune")
+        self.btn_start_auto = Gtk.Button(label="Start Auto Tune")
         self.btn_start_auto.add_css_class("btn-amd-primary")
         self.btn_start_auto.connect("clicked", self._on_start_auto_tune)
 
-        self.btn_stop_auto = Gtk.Button(label="Emergency Stop & Rollback")
+        self.btn_stop_auto = Gtk.Button(label="Stop & Rollback")
         self.btn_stop_auto.add_css_class("btn-amd-danger")
         self.btn_stop_auto.set_sensitive(False)
         self.btn_stop_auto.connect("clicked", self._on_stop_auto_tune)
 
-        self.btn_save_auto = Gtk.Button(label="Save Auto-Tune Profile")
+        self.btn_save_auto = Gtk.Button(label="Save Result")
         self.btn_save_auto.add_css_class("btn-amd-secondary")
         self.btn_save_auto.set_sensitive(False)
         self.btn_save_auto.connect("clicked", self._on_save_auto_result)
@@ -894,10 +1047,10 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         cfg_card.append(ctrl)
         box.append(cfg_card)
 
-        # Progress & Live Log Console
+        # Progress & Log
         log_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         log_card.add_css_class("rf-card")
-        self.auto_status_lbl = Gtk.Label(label="Ready. Choose a mode and press Start Auto-Tune.", xalign=0)
+        self.auto_status_lbl = Gtk.Label(label="Ready.", xalign=0)
         self.auto_status_lbl.add_css_class("card-title")
         self.auto_progress = Gtk.ProgressBar()
         self.auto_progress.add_css_class("rf-progress")
@@ -909,7 +1062,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         tv.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
         tv.add_css_class("rf-console")
         tv_scroll = Gtk.ScrolledWindow()
-        tv_scroll.set_min_content_height(250)
+        tv_scroll.set_min_content_height(240)
         tv_scroll.set_vexpand(True)
         tv_scroll.set_child(tv)
 
@@ -918,39 +1071,40 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         log_card.append(tv_scroll)
         box.append(log_card)
 
+        self._on_auto_mode_toggled()
         return scroll
 
-    # ------------------------------------------------------- Page 4: Linux Drivers
+    # ------------------------------------------------------- Page 6: Driver Info
     def _build_drivers_page(self) -> Gtk.Widget:
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        box.set_margin_top(18)
-        box.set_margin_bottom(18)
-        box.set_margin_start(20)
-        box.set_margin_end(20)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=16)
+        box.set_margin_top(20)
+        box.set_margin_bottom(20)
+        box.set_margin_start(22)
+        box.set_margin_end(22)
         scroll.set_child(box)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        hdr = Gtk.Label(label="LINUX AMD GPU DRIVER & FIRMWARE STACK", xalign=0)
-        hdr.add_css_class("section-title")
+        hdr = Gtk.Label(label="Linux AMD Driver & System Stack", xalign=0)
+        hdr.add_css_class("page-title")
         hdr.set_hexpand(True)
-        btn_ref = Gtk.Button(label="Refresh Info")
+        btn_ref = Gtk.Button(label="Refresh")
         btn_ref.add_css_class("btn-amd-secondary")
         btn_ref.connect("clicked", lambda *_: self._refresh_driver_info_async())
         top.append(hdr)
         top.append(btn_ref)
         box.append(top)
 
-        self.drv_stack_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.drv_stack_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         self.drv_stack_card.add_css_class("rf-card")
         box.append(self.drv_stack_card)
 
-        self.drv_pkg_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.drv_pkg_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
         self.drv_pkg_card.add_css_class("rf-card")
         box.append(self.drv_pkg_card)
 
-        self.drv_fw_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        self.drv_fw_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         self.drv_fw_card.add_css_class("rf-card")
         box.append(self.drv_fw_card)
 
@@ -967,7 +1121,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
         kl = Gtk.Label(label=k, xalign=0)
         kl.add_css_class("muted-label")
-        kl.set_size_request(230, -1)
+        kl.set_size_request(200, -1)
         vl = Gtk.Label(label=v, xalign=0, selectable=True, wrap=True)
         vl.add_css_class("mono-val")
         vl.set_hexpand(True)
@@ -983,51 +1137,42 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         threading.Thread(target=worker, daemon=True).start()
 
     def _render_driver_info(self, info: DriverInfo) -> bool:
-        # Stack Card
         self._clear_box(self.drv_stack_card)
-        t1 = Gtk.Label(label="KERNEL, MESA & VULKAN STACK", xalign=0)
+        t1 = Gtk.Label(label="KERNEL, MESA & VULKAN", xalign=0)
         t1.add_css_class("section-title")
         self.drv_stack_card.append(t1)
 
-        self._add_kv_row(self.drv_stack_card, "Distribution", info.distro_name)
-        self._add_kv_row(self.drv_stack_card, "Linux Kernel", info.kernel_release)
-        self._add_kv_row(self.drv_stack_card, "Kernel GPU Driver", info.kernel_driver)
+        self._add_kv_row(self.drv_stack_card, "OS", info.distro_name)
+        self._add_kv_row(self.drv_stack_card, "Kernel", info.kernel_release)
+        self._add_kv_row(self.drv_stack_card, "GPU Driver", info.kernel_driver)
         self._add_kv_row(
             self.drv_stack_card,
-            "amdgpu.ppfeaturemask",
-            f"{info.ppfeaturemask} ({'OverDrive ENABLED' if info.overdrive_bit_enabled else 'OverDrive LOCKED'})",
+            "OverDrive Mask",
+            f"{info.ppfeaturemask} ({'Enabled' if info.overdrive_bit_enabled else 'Locked'})",
         )
         if self.gpu:
-            self._add_kv_row(self.drv_stack_card, "GPU Device", f"{self.gpu.display_name} [{self.gpu.vendor_id}:{self.gpu.device_id}]")
-            self._add_kv_row(self.drv_stack_card, "VBIOS Version", self.gpu.vbios_version)
+            self._add_kv_row(self.drv_stack_card, "GPU", f"{self.gpu.display_name} [{self.gpu.vendor_id}:{self.gpu.device_id}]")
+            self._add_kv_row(self.drv_stack_card, "VBIOS", self.gpu.vbios_version)
             self._add_kv_row(self.drv_stack_card, "VRAM", f"{self.gpu.vram_total_gb:.1f} GB ({self.gpu.vram_vendor})")
-        self._add_kv_row(self.drv_stack_card, "Mesa Package", info.mesa_package)
-        self._add_kv_row(self.drv_stack_card, "OpenGL Renderer", info.opengl_renderer)
-        self._add_kv_row(self.drv_stack_card, "OpenGL Version", info.opengl_version)
-        self._add_kv_row(self.drv_stack_card, "Vulkan API", info.vulkan_api_version)
-        self._add_kv_row(self.drv_stack_card, "Vulkan Driver", f"{info.vulkan_driver_info} ({info.vulkan_driver_pkg})")
+        self._add_kv_row(self.drv_stack_card, "Mesa", info.mesa_package)
+        self._add_kv_row(self.drv_stack_card, "Vulkan", f"{info.vulkan_api_version} ({info.vulkan_driver_info})")
         self._add_kv_row(
             self.drv_stack_card,
-            "Active OC Daemons",
-            ", ".join(info.conflicting_daemons) if info.conflicting_daemons else "None detected",
+            "Active OC Services",
+            ", ".join(info.conflicting_daemons) if info.conflicting_daemons else "None",
         )
 
         if not info.overdrive_bit_enabled:
             hint = Gtk.Label(
-                label=(
-                    "To unlock OverDrive on CachyOS, add 'amdgpu.ppfeaturemask=0xfff7ffff' to your "
-                    "bootloader kernel options (systemd-boot: /boot/loader/entries/*.conf, GRUB: /etc/default/grub, "
-                    "Limine: /boot/limine.conf) and reboot."
-                ),
+                label="To unlock OverDrive, add amdgpu.ppfeaturemask=0xfff7ffff to your bootloader kernel parameters and reboot.",
                 xalign=0,
                 wrap=True,
             )
             hint.add_css_class("red-banner")
             self.drv_stack_card.append(hint)
 
-        # Packages Card
         self._clear_box(self.drv_pkg_card)
-        t2 = Gtk.Label(label="INSTALLED CACHYOS / ARCH GRAPHICS PACKAGES", xalign=0)
+        t2 = Gtk.Label(label="INSTALLED PACKAGES", xalign=0)
         t2.add_css_class("section-title")
         self.drv_pkg_card.append(t2)
         if info.packages:
@@ -1036,12 +1181,11 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         else:
             self._add_kv_row(self.drv_pkg_card, "Packages", "pacman query unavailable")
 
-        # Firmware Card
         self._clear_box(self.drv_fw_card)
-        t3 = Gtk.Label(label=f"GPU FIRMWARE VERSIONS ({len(info.firmware_versions)} MODULES)", xalign=0)
+        t3 = Gtk.Label(label=f"GPU FIRMWARE ({len(info.firmware_versions)})", xalign=0)
         t3.add_css_class("section-title")
         self.drv_fw_card.append(t3)
-        fw_grid = Gtk.Grid(column_spacing=18, row_spacing=6)
+        fw_grid = Gtk.Grid(column_spacing=14, row_spacing=6)
         fw_grid.set_column_homogeneous(True)
         for idx, (k, v) in enumerate(info.firmware_versions.items()):
             cell = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
@@ -1062,14 +1206,11 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         telem = read_gpu_telemetry(self.gpu) if self.gpu else GpuTelemetry()
         thermals: SystemThermalSnapshot = read_system_thermals()
 
-        # KPI Tiles
         self.kpi_labels["sclk"].set_text(
             f"{telem.sclk_mhz} MHz" if telem.sclk_mhz is not None else "--"
         )
         if telem.mclk_mhz is not None:
-            self.kpi_labels["mclk"].set_text(
-                f"{telem.mclk_mhz} MHz ({telem.effective_vram_gbps} Gbps)"
-            )
+            self.kpi_labels["mclk"].set_text(f"{telem.mclk_mhz} MHz ({telem.effective_vram_gbps} Gbps)")
         else:
             self.kpi_labels["mclk"].set_text("--")
         self.kpi_labels["vddgfx"].set_text(
@@ -1091,17 +1232,15 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         )
         self.kpi_labels["fan"].set_text(f"{fan_part} · {vram_part}" if vram_part else fan_part)
 
-        # Sidebar mini summary
         e_txt = f"{telem.temp_edge_c:.0f}°C" if telem.temp_edge_c is not None else "--"
         j_txt = f"{telem.temp_junction_c:.0f}°C" if telem.temp_junction_c is not None else "--"
         p_txt = f"{telem.power_draw_w:.0f}W" if telem.power_draw_w is not None else "--"
-        self.sidebar_stat_lbl.set_text(f"Edge {e_txt} · Junc {j_txt} · {p_txt}")
+        self.sidebar_stat_lbl.set_text(f"{e_txt} / {j_txt} · {p_txt}")
 
-        # Thermal Cards
         self.cpu_temp_box["subtitle"].set_text(thermals.cpu_model)
         board_sub = f"{thermals.board_vendor} {thermals.board_name}".strip()
         if thermals.bios_version:
-            board_sub += f" (BIOS {thermals.bios_version})"
+            board_sub += f" · BIOS {thermals.bios_version}"
         self.mb_temp_box["subtitle"].set_text(board_sub)
 
         self._populate_thermal_rows(self.gpu_temp_box["rows"], thermals.gpu_temps)
@@ -1116,7 +1255,6 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         else:
             self.mb_temp_box["hint"].set_visible(False)
 
-        # Chart sample
         cpu_t = thermals.cpu_temps[0].temp_c if thermals.cpu_temps else None
         mb_t = thermals.motherboard_temps[0].temp_c if thermals.motherboard_temps else None
         self.thermal_chart.push_sample(
@@ -1127,13 +1265,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             mb_t,
         )
 
-        # Update Fan Curve live crosshair dot & readout
         if hasattr(self, "fan_canvas"):
             self.fan_canvas.set_live_state(telem.temp_junction_c, telem.fan_pwm_pct)
             frpm = f"{telem.fan_rpm} RPM" if telem.fan_rpm is not None else "-- RPM"
-            fpwm = f"{telem.fan_pwm_pct}% PWM" if telem.fan_pwm_pct is not None else "--%"
+            fpwm = f"{telem.fan_pwm_pct}%" if telem.fan_pwm_pct is not None else "--%"
             fj = f"{telem.temp_junction_c:.0f}°C" if telem.temp_junction_c is not None else "--°C"
-            self.fan_live_lbl.set_text(f"{frpm} · {fpwm} · Junc {fj}")
+            self.fan_live_lbl.set_text(f"{frpm} · {fpwm} · {fj}")
         return True
 
     # ----------------------------------------------------- Tuning Controls Sync
@@ -1147,37 +1284,31 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         warnings: List[str] = []
         if not self.od_state.available:
-            warnings.append(
-                "OverDrive (pp_od_clk_voltage) is locked. Add amdgpu.ppfeaturemask=0xfff7ffff to boot parameters."
-            )
+            warnings.append("OverDrive is locked. Add amdgpu.ppfeaturemask=0xfff7ffff to boot parameters.")
         daemons = check_conflicting_daemons()
         if daemons:
-            warnings.append(
-                f"Active GPU tuning service detected ({', '.join(daemons)}). It may overwrite settings if it also manages clocks."
-            )
+            warnings.append(f"Active service detected ({', '.join(daemons)}): disable overlapping overrides there.")
         if warnings:
             self.tuning_warn_banner.set_text(" ".join(warnings))
             self.tuning_warn_banner.set_visible(True)
         else:
             self.tuning_warn_banner.set_visible(False)
 
-        # Core clock slider
         if self.od_state.sclk_offset_range is not None:
             r = self.od_state.sclk_offset_range
-            self.sclk_title_lbl.set_text("Core Clock Offset (OD_SCLK_OFFSET)")
+            self.sclk_title_lbl.set_text("Core Clock Offset")
             self.sclk_scale.set_range(r.min_val, r.max_val)
             self.sclk_scale.set_value(self.od_state.sclk_offset_mhz or 0)
             self.sclk_scale.set_sensitive(True)
         elif self.od_state.sclk_range is not None:
             r = self.od_state.sclk_range
-            self.sclk_title_lbl.set_text("Max Core Clock (OD_SCLK)")
+            self.sclk_title_lbl.set_text("Max Core Clock")
             self.sclk_scale.set_range(r.min_val, r.max_val)
             self.sclk_scale.set_value(self.od_state.sclk_max_mhz or r.max_val)
             self.sclk_scale.set_sensitive(True)
         else:
             self.sclk_scale.set_sensitive(False)
 
-        # Undervolt slider
         if self.od_state.vddgfx_offset_range is not None:
             r = self.od_state.vddgfx_offset_range
             self.uv_scale.set_range(r.min_val, r.max_val)
@@ -1186,7 +1317,6 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         else:
             self.uv_scale.set_sensitive(False)
 
-        # MCLK slider
         if self.od_state.mclk_range is not None:
             r = self.od_state.mclk_range
             self.mclk_scale.set_range(r.min_val, r.max_val)
@@ -1195,10 +1325,9 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         else:
             self.mclk_scale.set_sensitive(False)
 
-        # Fast Memory Timing toggle status
         if self.od_state.fast_timing_supported:
             self.btn_timing_fast.set_sensitive(True)
-            self.timing_status_lbl.set_text("Kernel sysfs memory timing switching is supported.")
+            self.timing_status_lbl.set_text("Kernel memory timing switching available.")
             self.timing_kernel_banner.set_visible(False)
             if self.od_state.fast_timing_mode == "fast":
                 self.btn_timing_fast.set_active(True)
@@ -1207,11 +1336,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         else:
             self.btn_timing_normal.set_active(True)
             self.btn_timing_fast.set_sensitive(False)
-            self.timing_status_lbl.set_text("Status: Default (Normal) — Fast Timing not exposed by Linux amdgpu")
-            self.timing_kernel_banner.set_text(self.od_state.fast_timing_reason)
+            self.timing_status_lbl.set_text("Normal (Fast Timing not yet exposed by Linux amdgpu)")
+            self.timing_kernel_banner.set_text(
+                "Linux amdgpu does not currently expose VBIOS VRAM timing straps. This toggle will activate automatically if supported by a future kernel."
+            )
             self.timing_kernel_banner.set_visible(True)
 
-        # Power cap slider
         self._default_pwr_w = telem.power_cap_default_w or 300.0
         if telem.power_cap_min_w is not None and telem.power_cap_max_w is not None:
             self.pwr_scale.set_range(telem.power_cap_min_w, telem.power_cap_max_w)
@@ -1220,12 +1350,26 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         else:
             self.pwr_scale.set_sensitive(False)
 
-        # DPM Power profile selection
         for i, (pidx, _pname) in enumerate(self.power_profiles.available):
             if pidx == self.power_profiles.active_index:
                 self.dpm_dropdown.set_selected(i)
                 break
 
+        self._syncing_sliders = False
+        self._update_slider_labels()
+
+    def _load_settings_into_sliders(self, s: TuningSettings) -> None:
+        self._syncing_sliders = True
+        if s.sclk_offset_mhz is not None and self.od_state.sclk_offset_range:
+            self.sclk_scale.set_value(s.sclk_offset_mhz)
+        elif s.sclk_max_mhz is not None and self.od_state.sclk_range:
+            self.sclk_scale.set_value(s.sclk_max_mhz)
+        if s.vddgfx_offset_mv is not None and self.od_state.vddgfx_offset_range:
+            self.uv_scale.set_value(s.vddgfx_offset_mv)
+        if s.mclk_max_mhz is not None and self.od_state.mclk_range:
+            self.mclk_scale.set_value(s.mclk_max_mhz)
+        if s.power_cap_w is not None:
+            self.pwr_scale.set_value(s.power_cap_w)
         self._syncing_sliders = False
         self._update_slider_labels()
 
@@ -1246,12 +1390,12 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         mclk_v = int(round(self.mclk_scale.get_value()))
         eff_mhz = mclk_v * 2
         gbps = (mclk_v * 16.0) / 1000.0
-        self.mclk_val_lbl.set_text(f"{mclk_v} MHz  ({eff_mhz} MHz eff · {gbps:.1f} Gbps)")
+        self.mclk_val_lbl.set_text(f"{mclk_v} MHz ({eff_mhz} eff · {gbps:.1f} Gbps)")
 
         pwr_v = round(self.pwr_scale.get_value())
         def_w = getattr(self, "_default_pwr_w", 300.0)
         pct = ((pwr_v - def_w) / def_w) * 100.0 if def_w else 0.0
-        self.pwr_val_lbl.set_text(f"{pwr_v} W  ({pct:+.0f}% vs {def_w:.0f}W stock)")
+        self.pwr_val_lbl.set_text(f"{pwr_v} W ({pct:+.0f}%)")
 
     def _gather_manual_settings(self) -> Optional[TuningSettings]:
         if not self.gpu:
@@ -1293,6 +1437,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         def worker() -> None:
             res = self.controller.apply(settings, dry_run=dry)
+
             def done() -> bool:
                 if res.ok:
                     self._show_toast("Applied: " + ", ".join(res.applied))
@@ -1301,6 +1446,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
                 else:
                     self._show_toast(f"Apply failed: {res.error}", timeout=5)
                 return False
+
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1312,14 +1458,16 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         def worker() -> None:
             res = self.controller.reset(self.gpu.card_name, dry_run=dry)
+
             def done() -> bool:
                 if res.ok:
-                    self._show_toast("GPU reset to stock defaults.")
+                    self._show_toast("Reset to stock defaults.")
                     if not dry:
                         self._sync_tuning_controls_from_hardware()
                 else:
                     self._show_toast(f"Reset failed: {res.error}", timeout=5)
                 return False
+
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1338,24 +1486,11 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         if idx >= len(self._profile_names):
             return
         name = self._profile_names[idx]
-        profs = load_profiles()
-        s = profs.get(name)
+        s = load_profiles().get(name)
         if not s:
             return
-        self._syncing_sliders = True
-        if s.sclk_offset_mhz is not None and self.od_state.sclk_offset_range:
-            self.sclk_scale.set_value(s.sclk_offset_mhz)
-        elif s.sclk_max_mhz is not None and self.od_state.sclk_range:
-            self.sclk_scale.set_value(s.sclk_max_mhz)
-        if s.vddgfx_offset_mv is not None and self.od_state.vddgfx_offset_range:
-            self.uv_scale.set_value(s.vddgfx_offset_mv)
-        if s.mclk_max_mhz is not None and self.od_state.mclk_range:
-            self.mclk_scale.set_value(s.mclk_max_mhz)
-        if s.power_cap_w is not None:
-            self.pwr_scale.set_value(s.power_cap_w)
-        self._syncing_sliders = False
-        self._update_slider_labels()
-        self._show_toast(f"Loaded profile '{name}'. Click Apply Tuning to activate.")
+        self._load_settings_into_sliders(s)
+        self._show_toast(f"Loaded '{name}'. Click Apply Changes to activate.")
 
     def _on_delete_profile(self, *_args) -> None:
         if not self._profile_names:
@@ -1366,25 +1501,25 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         name = self._profile_names[idx]
         delete_profile(name)
         self._refresh_profile_dropdown()
-        self._show_toast(f"Deleted profile '{name}'.")
+        self._show_toast(f"Deleted '{name}'.")
 
     def _on_save_profile_dialog(self, *_args) -> None:
         settings = self._gather_manual_settings()
         if settings is None:
             return
-        self._prompt_save_profile(settings, default_name="RX-9070XT-Daily")
+        self._prompt_save_profile(settings, default_name="Daily-Tune")
 
     def _prompt_save_profile(self, settings: TuningSettings, default_name: str) -> None:
         dlg = Adw.MessageDialog(
             transient_for=self,
-            heading="Save Overclock Profile",
-            body="Enter a name for this tuning profile:",
+            heading="Save Profile",
+            body="Name for this tuning profile:",
         )
         entry = Gtk.Entry()
         entry.set_text(default_name)
         dlg.set_extra_child(entry)
         dlg.add_response("cancel", "Cancel")
-        dlg.add_response("save", "Save Profile")
+        dlg.add_response("save", "Save")
         dlg.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
 
         def on_resp(_d, resp_id: str) -> None:
@@ -1393,7 +1528,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
                 if name:
                     save_profile(name, settings)
                     self._refresh_profile_dropdown()
-                    self._show_toast(f"Saved profile '{name}'.")
+                    self._show_toast(f"Saved '{name}'.")
 
         dlg.connect("response", on_resp)
         dlg.present()
@@ -1409,18 +1544,18 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         dlg = Adw.MessageDialog(
             transient_for=self,
-            heading="CachyOS Boot Service Generated",
+            heading="Boot Service Created",
             body=(
-                f"Saved systemd service to:\n{out_path}\n\n"
-                f"To enable on boot in CachyOS, run:\n"
+                f"Saved to:\n{out_path}\n\n"
+                f"Enable on boot:\n"
                 f"sudo cp {out_path} /etc/systemd/system/\n"
                 f"sudo systemctl enable --now radeon-forge-apply.service"
             ),
         )
-        dlg.add_response("ok", "Got it")
+        dlg.add_response("ok", "Done")
         dlg.present()
 
-    # ----------------------------------------------------------- Auto-OC Flow
+    # ----------------------------------------------------------- Auto-Tune Flow
     def _append_auto_log(self, msg: str) -> None:
         def _do() -> bool:
             end_it = self.auto_log_buf.get_end_iter()
@@ -1437,6 +1572,17 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         GLib.idle_add(_do)
 
+    def _on_auto_mode_toggled(self, *_args) -> None:
+        mode = next((k for k, b in self.auto_mode_btns.items() if b.get_active()), "efficiency_uv")
+        descs = {
+            "efficiency_uv": "Matches stock performance while undervolting (-5 mV steps, max -70 mV) and lowering Power Limit for lower watts and heat.",
+            "undervolt": "Steps voltage offset down by -5 mV per pass (capped at -70 mV) with instant driver-reset detection and safety backoff.",
+            "full": "Tunes power headroom, undervolt (-5 mV steps, max -70 mV), core clock offset, and VRAM with ECC & checksum verification.",
+            "core_oc": "Steps core clock offset upward with thermal and driver-reset guardrails.",
+            "vram_oc": "Steps memory clock upward while checking bit-exact VRAM integrity and GDDR6 ECC slowdown.",
+        }
+        self.auto_mode_desc_lbl.set_text(descs.get(mode, ""))
+
     def _on_start_auto_tune(self, *_args) -> None:
         if not self.gpu:
             self._show_toast("No AMD GPU detected.")
@@ -1444,7 +1590,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         if self.tuning_thread and self.tuning_thread.is_alive():
             return
 
-        mode = next((k for k, b in self.auto_mode_btns.items() if b.get_active()), "full")
+        mode = next((k for k, b in self.auto_mode_btns.items() if b.get_active()), "efficiency_uv")
         preset = next((k for k, b in self.auto_preset_btns.items() if b.get_active()), "balanced")
 
         cfg = AutoTuneConfig(
@@ -1484,7 +1630,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
                 if not cfg.dry_run:
                     self._sync_tuning_controls_from_hardware()
                 self._show_toast(
-                    "Auto-Tune finished!" if report.success else "Auto-Tune aborted & rolled back.",
+                    "Auto Tune finished!" if report.success else "Auto Tune stopped & rolled back.",
                     timeout=5,
                 )
                 return False
@@ -1497,25 +1643,14 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
     def _on_stop_auto_tune(self, *_args) -> None:
         if self.active_tuner:
             self.active_tuner.stop()
-            self._append_auto_log("Emergency Stop requested — halting stress & rolling back...")
+            self._append_auto_log("Stop requested — halting and rolling back...")
 
     def _on_save_auto_result(self, *_args) -> None:
         if self._last_tune_report and self._last_tune_report.best_settings:
             self._prompt_save_profile(
                 self._last_tune_report.best_settings,
-                default_name="Auto-Tuned-Verified",
+                default_name="Auto-Tuned",
             )
-
-    def _on_auto_mode_toggled(self, *_args) -> None:
-        mode = next((k for k, b in self.auto_mode_btns.items() if b.get_active()), "full")
-        descs = {
-            "full": "Full Auto Tune: Raises power headroom, finds stable undervolt, boosts Core Offset & VRAM with ECC and kernel crash checks.",
-            "efficiency_uv": "Efficiency UV (Stock Perf, Lower Power): Benchmarks true stock speed, finds your lowest stable undervolt, then steps Power Limit down while keeping stock performance (within tolerance) for lower power draw & temps.",
-            "undervolt": "Auto Undervolt: Steps VDDGFX_OFFSET downward with real-time amdgpu driver reset detection and automatic safety backoff.",
-            "core_oc": "Auto Core OC: Raises power headroom (optional) and steps SCLK_OFFSET upward until stability or thermal limit.",
-            "vram_oc": "Auto VRAM OC: Steps OD_MCLK upward while verifying bit-exact VRAM checksums and stopping if GDDR6 ECC slowdown occurs.",
-        }
-        self.auto_mode_desc_lbl.set_text(descs.get(mode, ""))
 
     # ----------------------------------------------------------- Fan Curve Sync & Actions
     def _sync_fan_controls_from_hardware(self) -> None:
@@ -1525,9 +1660,7 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.fan_state = parse_fan_control_state(self.gpu)
 
         if not self.fan_state.available:
-            self.fan_mode_status_lbl.set_text(
-                "Hardware fan curve (gpu_od/fan_ctrl) is not exposed by this GPU/kernel."
-            )
+            self.fan_mode_status_lbl.set_text("Hardware fan curve control is not supported on this GPU.")
             self._syncing_fan = False
             return
 
@@ -1536,14 +1669,10 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
         self.fan_canvas.set_ranges(tr.min_val, tr.max_val, sr.min_val, sr.max_val)
 
         if self.fan_state.using_vbios_default or len(self.fan_state.points) < 5:
-            self.fan_mode_status_lbl.set_text(
-                "Currently using Stock VBIOS Automatic Fan Curve. Drag points or choose a preset and click Apply Fan Curve."
-            )
+            self.fan_mode_status_lbl.set_text("Mode: Stock Auto · Drag points or pick a preset, then Apply.")
             pts = [(35, 25), (55, 40), (70, 58), (82, 78), (92, 100)]
         else:
-            self.fan_mode_status_lbl.set_text(
-                "Active Custom Hardware Fan Curve loaded from GPU SMU (gpu_od/fan_ctrl/fan_curve)."
-            )
+            self.fan_mode_status_lbl.set_text("Mode: Custom Hardware Fan Curve active.")
             pts = [(p.temp_c, p.speed_pct) for p in self.fan_state.points[:5]]
 
         for i, (t, s) in enumerate(pts):
@@ -1600,7 +1729,6 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
             (int(self.fan_temp_spins[i].get_value()), int(self.fan_speed_spins[i].get_value()))
             for i in range(5)
         ]
-        # Enforce non-decreasing monotonic points smoothly
         cleaned = []
         prev_t, prev_s = self.fan_state.temp_range.min_val, self.fan_state.speed_range.min_val
         for t, s in pts:
@@ -1629,14 +1757,16 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         def worker() -> None:
             res = self.controller.apply_fan(fan_cfg, dry_run=dry)
+
             def done() -> bool:
                 if res.ok:
-                    self._show_toast("Fan curve applied: " + ", ".join(res.applied))
+                    self._show_toast("Fan curve applied.")
                     if not dry:
                         self._sync_fan_controls_from_hardware()
                 else:
                     self._show_toast(f"Fan curve apply failed: {res.error}", timeout=5)
                 return False
+
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
@@ -1648,14 +1778,16 @@ class RadeonForgeWindow(Adw.ApplicationWindow):
 
         def worker() -> None:
             res = self.controller.reset_fan(self.gpu.card_name, dry_run=dry)
+
             def done() -> bool:
                 if res.ok:
-                    self._show_toast("Fan control reset to VBIOS Auto defaults.")
+                    self._show_toast("Fan control reset to Auto.")
                     if not dry:
                         self._sync_fan_controls_from_hardware()
                 else:
                     self._show_toast(f"Fan reset failed: {res.error}", timeout=5)
                 return False
+
             GLib.idle_add(done)
 
         threading.Thread(target=worker, daemon=True).start()
