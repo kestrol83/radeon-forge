@@ -49,13 +49,23 @@ contents:
     dst: /usr/bin/radeon-forge
     file_info:
       mode: 0755
-  - src: ./stage/usr/lib/radeon-forge/
-    dst: /usr/lib/radeon-forge/
+  - src: ./stage/usr/lib/radeon-forge/gpu_stress
+    dst: /usr/lib/radeon-forge/gpu_stress
+    file_info:
+      mode: 0755
+  - src: ./stage/usr/lib/radeon-forge/radeon-forge-worker
+    dst: /usr/lib/radeon-forge/radeon-forge-worker
+    file_info:
+      mode: 0755
+  - src: ./stage/usr/lib/radeon-forge/radeon_forge/*.py
+    dst: /usr/lib/radeon-forge/radeon_forge/
+  - src: ./stage/usr/lib/radeon-forge/radeon_forge/ui/*
+    dst: /usr/lib/radeon-forge/radeon_forge/ui/
   - src: ./stage/usr/share/applications/radeon-forge.desktop
     dst: /usr/share/applications/radeon-forge.desktop
   - src: ./stage/usr/share/icons/hicolor/scalable/apps/radeon-forge.svg
     dst: /usr/share/icons/hicolor/scalable/apps/radeon-forge.svg
   - src: ./stage/usr/share/polkit-1/actions/org.cachyos.radeonforge.policy
     dst: /usr/share/polkit-1/actions/org.cachyos.radeonforge.policy
-  - src: ./stage/usr/share/doc/radeon-forge/
+  - src: ./stage/usr/share/doc/radeon-forge/*
     dst: /usr/share/doc/radeon-forge/
